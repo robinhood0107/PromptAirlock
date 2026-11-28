@@ -28,3 +28,4 @@ CMakeLists.txt text eol=lf
 *.proto text eol=lf
 Cargo.lock text eol=lf
 *.dict text eol=lf
+tools/pdfium/license-files.list text eol=lf

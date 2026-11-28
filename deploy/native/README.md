@@ -38,3 +38,5 @@ systemctl --user stop prompt-airlock.service
 ```
 
 사용자 서비스는 `%h/.local/lib/prompt-airlock`에 설치된 실행 파일과 Vault·NER 자원을 사용하고, 설정과 audit 경로는 `$data` 아래에 둡니다. `systemctl --user`가 동작하지 않는 WSL 구성에서는 user unit을 검증된 것으로 간주하지 않습니다.
+
+PDFium을 켜서 빌드한 경우 설치 묶음은 검증된 PDFium 패키지의 `LICENSES/`와 `THIRD_PARTY_NOTICES.md`를 플랫폼의 `share/licenses/pdfium/` 아래 함께 설치합니다. `PA_PDFIUM_DIR`가 비어 있는 PDF 비활성 빌드는 이 추가 경로를 만들지 않으며, PDF가 활성인데 고지 파일이나 manifest가 없으면 묶음 생성을 실패 처리합니다.

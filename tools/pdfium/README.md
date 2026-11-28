@@ -7,7 +7,7 @@ depot_tools 의 Python 은 이 빌드에만 쓴다(제품 빌드·CI 에는 들�
 |---|---|---|
 | 1. 소스 받기(약 5 GB) | `bash tools/pdfium/fetch-linux.sh` | `powershell -File tools/pdfium/fetch-win.ps1` |
 | 2. 빌드 | `bash tools/pdfium/build-linux.sh` | `powershell -File tools/pdfium/build-win.ps1` |
-| 3. 묶기 | `bash tools/pdfium/package-linux.sh` → `~/.cache/prompt-airlock/pdfium/pkg/linux-x64` | `powershell -File tools/pdfium/package-win.ps1` → `%LOCALAPPDATA%\pa-pdfium\pkg\windows-x64` |
+| 3. 묶기 | `bash tools/pdfium/package-linux.sh <새 묶음 폴더>` | `powershell -File tools/pdfium/package-win.ps1 -PackageRoot <새 묶음 폴더>` |
 | 4. 우리 빌드에 넘김 | `cmake --preset linux-gcc14 -DPA_PDFIUM_DIR=<묶음 폴더>` | `cmake --preset win-release -DPA_PDFIUM_DIR=<묶음 폴더>` |
 
 - 판: `b75764a1def138ff0f308c637865f195774ccdc4`. 라이브러리 SHA-256 은 `cmake/Pdfium.cmake` 에 고정한다(다르면 설정 실패).
@@ -15,3 +15,5 @@ depot_tools 의 Python 은 이 빌드에만 쓴다(제품 빌드·CI 에는 들�
 - Windows PDFium 은 release CRT(/MD)라 `win-release` 설정에만 붙인다. `win-debug`(/MDd)와는 섞을 수 없다.
 - PowerShell 5.1 은 BOM 없는 UTF-8 스크립트를 시스템 코드 페이지로 읽으므로 `.ps1` 은 BOM 붙은 UTF-8 로 둔다.
 - 함께 링크되는 코드와 라이선스는 THIRD_PARTY_NOTICES.md 와 #231.
+
+패키지 출력 폴더는 아직 존재하지 않는 새 경로여야 합니다. 묶음에는 고정 소스에서 확인한 라이선스 원문과 `README.chromium` 고지 메타데이터, 저장소의 `THIRD_PARTY_NOTICES.md`가 `LICENSES/` 아래 포함되며 `SHA256SUMS`에 기록됩니다. 기존 출력 폴더를 덮어쓰지 않습니다.

@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][string]$Destination,
     [string]$BuildRoot
 )
@@ -87,6 +87,92 @@ try {
         }
     }
 
+    $stage = 'copy_pdfium_notices'
+    $pdfiumMatch = [regex]::Match($cache, '(?m)^PA_PDFIUM_DIR:PATH=([^\r\n]*)')
+    if (-not $pdfiumMatch.Success) {
+        throw 'pdfium_config_missing'
+    }
+    $pdfiumRoot = $pdfiumMatch.Groups[1].Value.Trim()
+    if ($pdfiumRoot) {
+        if (-not [IO.Path]::IsPathRooted($pdfiumRoot)) {
+            $pdfiumRoot = Join-Path $BuildRoot $pdfiumRoot
+        }
+        $pdfiumRoot = [IO.Path]::GetFullPath($pdfiumRoot)
+        $pdfiumModule = [IO.File]::ReadAllText((Join-Path $repository 'cmake\Pdfium.cmake'), [Text.Encoding]::UTF8)
+        $revisionMatch = [regex]::Match($pdfiumModule, '(?m)^set\(PA_PDFIUM_REVISION ([0-9a-f]+)\)')
+        $windowsBlock = [regex]::Match($pdfiumModule, '(?s)if\(WIN32\)(.*?)else\(\)')
+        $shaMatch = [regex]::Match($windowsBlock.Groups[1].Value, 'set\(PA_PDFIUM_SHA256 ([0-9a-f]{64})\)')
+        if (-not $revisionMatch.Success -or -not $shaMatch.Success) {
+            throw 'pdfium_pin_missing'
+        }
+        $pdfiumLibrary = Join-Path $pdfiumRoot 'lib\pdfium.lib'
+        $pdfiumRevisionFile = Join-Path $pdfiumRoot 'REVISION'
+        $pdfiumLicenseRoot = Join-Path $pdfiumRoot 'LICENSES'
+        $pdfiumManifest = Join-Path $pdfiumRoot 'SHA256SUMS'
+        if (-not (Test-Path -LiteralPath $pdfiumLibrary -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $pdfiumRevisionFile -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $pdfiumManifest -PathType Leaf) -or
+            -not (Test-Path -LiteralPath (Join-Path $pdfiumLicenseRoot 'THIRD_PARTY_NOTICES.md') -PathType Leaf)) {
+            throw 'pdfium_package_incomplete'
+        }
+        $pdfiumRevision = [IO.File]::ReadAllText($pdfiumRevisionFile).Trim().Split(' ')[0]
+        if ($pdfiumRevision -ne $revisionMatch.Groups[1].Value) {
+            throw 'pdfium_revision_mismatch'
+        }
+        if ((Get-FileHash -LiteralPath $pdfiumLibrary -Algorithm SHA256).Hash.ToLowerInvariant() -ne $shaMatch.Groups[1].Value) {
+            throw 'pdfium_library_sha_mismatch'
+        }
+        $licenseList = Join-Path $repository 'tools\pdfium\license-files.list'
+        if (-not (Test-Path -LiteralPath $licenseList -PathType Leaf)) {
+            throw 'pdfium_license_list_missing'
+        }
+        $manifestLines = [IO.File]::ReadAllLines($pdfiumManifest, [Text.Encoding]::UTF8)
+        $licenseTargets = @()
+        $licenseTargetSet = @{}
+        foreach ($line in [IO.File]::ReadAllLines($licenseList, [Text.Encoding]::UTF8)) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            $parts = $line.Split('|')
+            if ($parts.Length -ne 3 -or [string]::IsNullOrWhiteSpace($parts[0]) -or
+                $parts[2] -notin @('license', 'metadata')) {
+                throw 'pdfium_license_list_invalid'
+            }
+            $targetRelative = $parts[1]
+            if ([IO.Path]::IsPathRooted($targetRelative) -or $targetRelative -match '(^|[\\/])\.\.([\\/]|$)') {
+                throw 'pdfium_license_list_invalid'
+            }
+            $targetRelative = $targetRelative -replace '/', '\'
+            if ($licenseTargetSet.ContainsKey($targetRelative)) { throw 'pdfium_license_list_duplicate' }
+            $licenseTargetSet[$targetRelative] = $true
+            $licenseTargets += $targetRelative
+        }
+        if ($licenseTargets.Count -eq 0) { throw 'pdfium_license_list_empty' }
+        $licenseTargets += 'THIRD_PARTY_NOTICES.md'
+        foreach ($targetRelative in $licenseTargets) {
+            $licensePath = Join-Path $pdfiumLicenseRoot $targetRelative
+            if (-not (Test-Path -LiteralPath $licensePath -PathType Leaf)) {
+                throw 'pdfium_license_or_notice_missing'
+            }
+            $manifestRelative = 'LICENSES/' + ($targetRelative -replace '\\', '/')
+            $manifestEntry = '{0}  {1}' -f (Get-FileHash -LiteralPath $licensePath -Algorithm SHA256).Hash.ToLowerInvariant(), $manifestRelative
+            if (@($manifestLines | Where-Object { $_ -ceq $manifestEntry }).Count -ne 1) {
+                throw 'pdfium_license_manifest_mismatch'
+            }
+        }
+        $pdfiumDestination = Join-Path $licenses 'pdfium'
+        if (Test-Path -LiteralPath $pdfiumDestination) {
+            throw 'pdfium_destination_exists'
+        }
+        New-Item -ItemType Directory -Path $pdfiumDestination | Out-Null
+        foreach ($targetRelative in $licenseTargets) {
+            $source = Join-Path $pdfiumLicenseRoot $targetRelative
+            $target = Join-Path $pdfiumDestination $targetRelative
+            $targetDirectory = Split-Path -Parent $target
+            if (-not (Test-Path -LiteralPath $targetDirectory -PathType Container)) {
+                New-Item -ItemType Directory -Path $targetDirectory | Out-Null
+            }
+            Copy-Item -LiteralPath $source -Destination $target
+        }
+    }
     $stage = 'hash_package_files'
     $hashes = foreach ($file in Get-ChildItem -LiteralPath $destination -File -Recurse) {
         $relative = $file.FullName.Substring($destination.Length).TrimStart('\', '/') -replace '\\', '/'

@@ -57,7 +57,7 @@ PDFium 을 공식 소스(커밋 b75764a1def138ff0f308c637865f195774ccdc4)에서 
 | Dragonbox | 1.1.3 | Apache-2.0 with LLVM Exception 또는 BSL-1.0 |
 | fast_float | 8.3.0 | MIT |
 | HarfBuzz | 14.5.0 | MIT(Modern Variant) |
-| Highway | PDFium 판에 고정 | Apache-2.0 |
+| Highway | PDFium 판에 고정 | Apache-2.0, BSD-3-Clause |
 | ICU | 78.2 | Unicode-3.0, ICU, MIT, BSD-2/3-Clause, NAIST-2003, HPND |
 | libyuv | 1974 | BSD-3-Clause |
 
