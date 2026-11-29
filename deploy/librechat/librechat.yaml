@@ -16,6 +16,16 @@ endpoints:
         - presence_penalty
       addParams:
         maxRetries: 0
+modelSpecs:
+  prioritize: true
+  list:
+    - name: prompt-airlock
+      label: Prompt Airlock
+      default: true
+      preset:
+        endpoint: Prompt Airlock
+        model: prompt-airlock
+        disableStreaming: true
 fileConfig:
   endpoints:
     custom:
