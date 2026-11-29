@@ -40,4 +40,4 @@ fileConfig:
         - '^audio\/(mp3|mpeg|mpeg3|wav|wave|x-wav|ogg|vorbis|mp4|m4a|x-m4a|flac|x-flac|webm|aac|wma|opus)$'
         - '^image\/(svg|svg\+xml)$'
         - '^message\/rfc822$'
-        - '^application\/x-hwp$'
+        - '^application\/(x-hwp|haansofthwp|haansofthwpx)$'
