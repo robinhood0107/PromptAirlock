@@ -96,6 +96,8 @@ Windows win-debug 실행 파일은 build/win-debug/apps/prompt-airlock/prompt-ai
 
 LibreChat는 선택적 외부 앱이며 공식 이미지를 수정하거나 제품에 포함하지 않습니다. 앱과 MongoDB만 로컬 compose 프로젝트로 실행하는 절차, 저장·보존·백업 안내는 [LibreChat 배포 안내](deploy/librechat/README.md)를 확인하세요.
 
+배포 전 실행할 시험과 확인 범위는 [검증 안내](docs/verification.md)를 참고하세요.
+
 ## 라이선스
 
 [AGPL-3.0-only](LICENSE)
