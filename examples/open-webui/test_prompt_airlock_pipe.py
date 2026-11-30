@@ -1,0 +1,137 @@
+import asyncio
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import prompt_airlock_pipe as plugin
+
+
+ORIGIN = "https://127.0.0.1:18743"
+MARK = "a" * 32
+META = {"session_id": "s", "chat_id": "c", "message_id": "m", "user_id": "owner"}
+BODY = {"model": "pipe", "stream": True, "messages": [{"role": "user", "content": "합성 입력"}]}
+COMPLETE = (200, {"choices": [{"message": {"content": "합성 답변"}}]})
+CONFIRM = (409, {"error": {"code": "confirmation_required", "confirm_token": MARK}})
+COMPATIBLE = (200, {"prompt_airlock": {
+    "decision": "confirmation_required", "approval_url": f"{ORIGIN}/console/confirm?token={MARK}",
+}})
+APPROVED = (200, {"approved": True})
+
+
+class PipeTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.pipe = plugin.Pipe()
+        self.pipe._config = MagicMock(return_value=(ORIGIN, 18743, None, "synthetic-source", "owner"))
+        self.pipe._authorized = AsyncMock(return_value=True)
+        self.pipe._post = MagicMock()
+        self.event = AsyncMock(return_value=True)
+
+    async def run_pipe(self, **overrides):
+        defaults = {"body": BODY, "__user__": {"id": "owner"}, "__metadata__": META,
+                    "__request__": object(), "__event_call__": self.event}
+        return await self.pipe.pipe(**(defaults | overrides))
+
+    def paths(self):
+        return [call.args[1] for call in self.pipe._post.call_args_list]
+
+    async def test_both_confirmation_responses_replay_exact_bytes_once(self):
+        for response in (CONFIRM, COMPATIBLE):
+            self.pipe._post.reset_mock()
+            self.event.reset_mock()
+            self.pipe._post.side_effect = [response, APPROVED, COMPLETE]
+            self.assertEqual(await self.run_pipe(), "합성 답변")
+            self.assertEqual(self.paths(), [plugin.CHAT, plugin.APPROVE, plugin.CHAT])
+            first, approval, last = (call.args[2] for call in self.pipe._post.call_args_list)
+            self.assertEqual(first, last)
+            self.assertEqual(json.loads(first), {"model": "prompt-airlock", "stream": False,
+                                                "messages": BODY["messages"]})
+            self.assertEqual(json.loads(approval), {"token": MARK})
+            self.event.assert_awaited_once()
+            event = self.event.await_args.args[0]
+            self.assertEqual(event["type"], "confirmation")
+            self.assertEqual(event["data"]["session_id"], META["session_id"])
+            for sensitive in (MARK, "synthetic-source", BODY["messages"][0]["content"]):
+                self.assertNotIn(sensitive, json.dumps(event, ensure_ascii=False))
+
+    async def test_normal_and_blocked_have_no_event(self):
+        self.pipe._post.side_effect = [COMPLETE, (200, {"prompt_airlock": {"decision": "blocked"}}),
+                                       (400, {"error": {"code": "entity_blocked"}})]
+        self.assertEqual(await self.run_pipe(), "합성 답변")
+        self.assertEqual(await self.run_pipe(), plugin.BLOCKED)
+        self.assertEqual(await self.run_pipe(), plugin.BLOCKED)
+        self.event.assert_not_awaited()
+        self.assertEqual(self.paths(), [plugin.CHAT] * 3)
+
+    async def test_cancel_and_ambiguous_event_never_approve(self):
+        self.pipe._post.side_effect = [CONFIRM] * 4
+        for answer in (False, None, "true", {"error": "disconnected"}):
+            self.event.return_value = answer
+            self.assertEqual(await self.run_pipe(), plugin.CANCELLED)
+        self.assertEqual(self.paths(), [plugin.CHAT] * 4)
+
+    async def test_session_and_task_checks_before_transport(self):
+        self.assertEqual(await self.run_pipe(__task__="title"), plugin.UNAVAILABLE)
+        self.assertEqual(await self.run_pipe(__event_call__=None), plugin.UNAVAILABLE)
+        self.assertEqual(await self.run_pipe(__user__={"id": "other"}), plugin.UNAVAILABLE)
+        self.assertEqual(await self.run_pipe(__metadata__=META | {"user_id": "other"}), plugin.UNAVAILABLE)
+        self.assertEqual(await self.run_pipe(__metadata__=META | {"session_id": None}), plugin.UNAVAILABLE)
+        self.pipe._authorized.return_value = False
+        self.assertEqual(await self.run_pipe(), plugin.UNAVAILABLE)
+        self.pipe._post.assert_not_called()
+
+    async def test_files_tools_and_multimodal_fail_closed(self):
+        for options in ({"__files__": [{"id": "test"}]}, {"__metadata__": META | {"tool_ids": ["test"]}},
+                        {"body": BODY | {"messages": [{"role": "user", "content": []}]}},
+                        {"body": BODY | {"messages": [{"role": "user", "content": "<attached_files>"}]}}):
+            self.assertEqual(await self.run_pipe(**options), plugin.TEXT_ONLY)
+        self.pipe._post.assert_not_called()
+
+    async def test_lost_permission_and_expiry_do_not_replay(self):
+        self.pipe._post.side_effect = [CONFIRM, APPROVED]
+        self.pipe._authorized.side_effect = [True, True, True, False]
+        self.assertEqual(await self.run_pipe(), plugin.CANCELLED)
+        self.assertEqual(self.paths(), [plugin.CHAT, plugin.APPROVE])
+        self.pipe._authorized.side_effect = None
+        self.assertEqual(await self.run_pipe(), plugin.BUSY)
+
+    async def test_expired_after_dialog_no_approval(self):
+        self.pipe._post.return_value = CONFIRM
+        clock = MagicMock(side_effect=[0, 0, 0, 0, 300])
+        with patch.object(plugin, "time", SimpleNamespace(monotonic=clock)):
+            self.assertEqual(await self.run_pipe(), plugin.CANCELLED)
+        self.assertEqual(self.paths(), [plugin.CHAT])
+
+    async def test_pending_serializes_other_turns(self):
+        self.pipe._post.side_effect = [CONFIRM, APPROVED, COMPLETE]
+        started, decide = asyncio.Event(), asyncio.Event()
+
+        async def delayed(_):
+            started.set()
+            await decide.wait()
+            return True
+
+        self.event.side_effect = delayed
+        first = asyncio.create_task(self.run_pipe())
+        await started.wait()
+        self.assertEqual(await self.run_pipe(), plugin.BUSY)
+        decide.set()
+        self.assertEqual(await first, "합성 답변")
+        self.assertEqual(self.paths(), [plugin.CHAT, plugin.APPROVE, plugin.CHAT])
+
+    async def test_indeterminate_approval_blocks_further_requests(self):
+        self.pipe._post.side_effect = [CONFIRM, OSError("private detail")]
+        self.assertEqual(await self.run_pipe(), plugin.FAILED)
+        self.assertEqual(await self.run_pipe(), plugin.BUSY)
+        self.assertEqual(self.paths(), [plugin.CHAT, plugin.APPROVE])
+
+    def test_urls_and_malformed_confirmation_fail_closed(self):
+        for link in (f"{ORIGIN}/console/confirm?token={MARK}#x",
+                     f"{ORIGIN}/console/confirm?token={MARK}&token={MARK}",
+                     f"https://localhost:18743/console/confirm?token={MARK}",
+                     f"{ORIGIN}/console/%63onfirm?token={MARK}"):
+            result = plugin.classify(200, {"prompt_airlock": {
+                "decision": "confirmation_required", "approval_url": link,
+            }}, ORIGIN)
+            self.assertEqual(result, ("error", None))
+        self.assertEqual(plugin.classify(401, CONFIRM[1], ORIGIN), ("error", None))
