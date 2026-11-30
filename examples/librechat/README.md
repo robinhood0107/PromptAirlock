@@ -1,0 +1,50 @@
+# LibreChat 선택형 전송 확인
+
+이 예제는 LibreChat v0.8.9의 기존 채팅·편집 화면에 전송 확인을 연결합니다. 앱 기본 배포는 [공식 이미지의 로컬 배포](../../deploy/librechat/README.md)를 따릅니다. 선택형 이미지는 별도의 합성 검수 환경에 준비합니다.
+
+## 고정 소스와 빌드
+
+| 입력 | 기준 |
+|---|---|
+| LibreChat v0.8.9 | d4e85d2205c78413ee27d631d7e3b7313556f21d |
+| 위 커밋의 공식 소스 tar.gz SHA-256 | 619e7c75b203df7e451e186ae9189faa289f3ba846afe4b11fd7a4a4abe1ee08 |
+| 이 디렉터리의 approval.patch SHA-256 | aaa7ea54b6c4159b1589880aeeb2b84a4dc078f0da42e0e2253a521c425ed397 |
+| 이 디렉터리의 Dockerfile.approval SHA-256 | 648165d82be8ccefbf5f90962506ad774c8da83ac788cd2ca7557cb626425b34 |
+
+고정 소스 압축 파일의 SHA-256을 확인하고 별도 Linux 빌드 경로에 풉니다. 업스트림의 외부 개발용 심볼릭 링크 `prep-stream-dev-restack`는 제외합니다. 원본 MIT 라이선스 및 고지는 [LICENSE.LibreChat](LICENSE.LibreChat)에 있으며 실제 이미지에도 원본 고지를 포함합니다. 아래의 `example_dir`과 `source_dir`은 각각 이 예제와 압축을 푼 고정 소스의 절대 경로입니다.
+
+```sh
+git -C "$source_dir" -c core.autocrlf=false apply --check --whitespace=error "$example_dir/approval.patch"
+git -C "$source_dir" -c core.autocrlf=false apply --whitespace=error "$example_dir/approval.patch"
+docker build --platform linux/amd64 --pull=false \
+  --file "$example_dir/Dockerfile.approval" \
+  --tag librechat-prompt-airlock-approval:0.8.9-local "$source_dir"
+```
+
+Dockerfile은 빌드 이미지의 다이제스트와 로컬 검수에서 사용한 패키지 버전을 고정합니다. 별도 태그를 사용하며 공식 기본 이미지는 그대로 사용할 수 있습니다.
+
+## 연결 설정
+
+1. 기존 로컬 배포 안내를 바탕으로 전용 LibreChat 앱, Gateway, MongoDB 및 시험 자료의 저장소를 구성합니다. 앱의 Node 프로세스에서 게이트웨이 HTTPS `127.0.0.1`로 연결할 수 있어야 하며, 브라우저가 접근할 앱 주소도 로컬로 제한합니다.
+2. 선택형 앱에는 빌드한 태그와 [librechat.approval.yaml](librechat.approval.yaml)을 사용합니다. `CONFIG_PATH`을 가리키는 설정 파일로 읽기 전용 연결하고 `DOMAIN_CLIENT`는 실제 브라우저의 로컬 출처에 맞춥니다. 선택형 검수에는 `ENDPOINTS=custom`을 사용하고 제목·검색·요약·기억·외부 모델과 도구를 끕니다.
+3. 새 검수 합성 사용자 하나를 만들고 등록을 닫습니다. 해당 사용자와 앱 서버의 전용 Gateway 출처를 연결합니다. 앱 서버에 다음 환경 변수를 설정합니다. 자격 파일은 보호된 읽기 전용 경로에 둡니다.
+
+   | 변수 | 설정 |
+   |---|---|
+   | `PROMPT_AIRLOCK_IN_APP_APPROVAL` | `1` |
+   | `PROMPT_AIRLOCK_APPROVAL_USER_ID` | 이 배치에서 허용할 LibreChat 합성 사용자의 ID |
+   | `PROMPT_AIRLOCK_GATEWAY_ORIGIN` | 실제 로컬 Gateway HTTPS 주소 |
+   | `PROMPT_AIRLOCK_GATEWAY_CA_FILE` | 동일 로컬 Gateway 인증서의 발급 CA 파일 |
+   | `PROMPT_AIRLOCK_SOURCE_TOKEN_FILE` | 전용 Gateway 출처 토큰 파일 |
+
+   자격 파일의 값은 브라우저에 제공하지 않습니다. 게이트웨이의 CA와 IP 검증은 앱 서버에서 수행합니다. 같은 출처를 다른 사용자·앱·직접 채팅 요청과 공유하면 이 예제의 전송 확인 범위를 벗어납니다.
+
+4. 초기 앱 기동의 5분 보호 대기를 채운 뒤 새 대화에서 **Prompt Airlock Approval**을 선택합니다. 기본 비스트리밍 설정을 사용합니다. 화면에 확인이 나타날 때까지 게이트웨이는 외부로 보내지 않습니다.
+
+## 확인 화면과 검수
+
+- **취소**는 대기 요청을 끝냅니다. **수정**은 기존 요청을 취소하고 원래 메시지의 편집기를 엽니다. 수정한 내용은 제출할 때 다시 검사합니다.
+- **확인 후 보내기**는 앱 서버가 원래 요청을 승인하고 같은 바이트로 한 번 보내는 동작입니다. 다른 세션·턴, 만료된 상태 또는 이미 사용한 확인은 처리하지 않습니다.
+- **정책 차단**에는 승인 선택지가 없습니다. 기존 정상 대화에서 분기한 뒤 별개의 정상 요청을 보낼 수 있습니다.
+
+실제 로컬 검수에서 한국어 PDF·TXT·DOCX·XLSX·HWPX·HWP 첨부, 대기·승인·수정·취소·차단, 다시 열기·분기를 확인했습니다. 일반 앱 API·Responses 경로, 저장 Agent, 도구, 자동 요약·기억, 복수 프로세스와 공유 출처는 이 선택형 예제의 지원 검증 범위 밖입니다. [공통 승인 규격](../../docs/approval-integration.md)과 [검수 기록 #338](https://github.com/robinhood0107/PromptAirlock/issues/338)을 확인하세요.
