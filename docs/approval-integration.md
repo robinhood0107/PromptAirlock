@@ -66,3 +66,8 @@ node --test examples/approval-contract.test.mjs
 | 정책 차단·다른 사용자 세션 | 승인 경로 부재 또는 권한 거절, 외부 언어모델 호출 0회 |
 
 각 앱은 연결한 앱의 판과 실행 경로를 기록합니다. 채팅 화면에서 보이는 결과와 게이트웨이의 감사·모의 제공자 수신 수를 요청별로 대조합니다.
+
+## 앱별 선택형 연동
+
+- [LibreChat v0.8.9](../examples/librechat/README.md)는 고정 소스의 선택형 패치와 기존 채팅 UI를 사용합니다. 일반 대화와 지원 문서의 전송을 검증했습니다.
+- [Open WebUI v0.13.5](../examples/open-webui/README.md)는 앱이 지원하는 선택형 Pipe와 기존 확인 대화상자를 사용합니다. 이 예제의 전송 지원 범위는 텍스트입니다.
