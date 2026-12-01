@@ -67,7 +67,7 @@ diff --git a/api/server/routes/agents/index.js b/api/server/routes/agents/index.
 diff --git a/api/server/services/Endpoints/agents/initialize.js b/api/server/services/Endpoints/agents/initialize.js
 --- a/api/server/services/Endpoints/agents/initialize.js
 +++ b/api/server/services/Endpoints/agents/initialize.js
-@@ -2179,7 +2179,44 @@
+@@ -2179,7 +2179,46 @@
              registerSettlement: (input) =>
                require('~/server/services/Schedules').registerMCPSettlement(input),
            },
@@ -82,7 +82,7 @@ diff --git a/api/server/services/Endpoints/agents/initialize.js b/api/server/ser
 +              const model = agent.model_parameters.model;
 +              const configuration = agent.model_parameters.configuration;
 +              if (isResume || !isEphemeralAgentId(agent.id) ||
-+                  agent.endpoint !== 'Prompt Airlock Approval' || model !== 'prompt-airlock' ||
++                  agent.endpoint !== 'Prompt Airlock Approval' || !approval.hasModel(model) ||
 +                  configuration?.baseURL !== 'https://prompt-airlock-approval.invalid/v1' ||
 +                  client.agentConfigs?.size || agent.tools?.length || agent.toolDefinitions?.length ||
 +                  !req._resumableStreamId || !requestBody?.conversationId || !signal) {
@@ -93,6 +93,8 @@ diff --git a/api/server/services/Endpoints/agents/initialize.js b/api/server/ser
 +              agent.model_parameters.streaming = false;
 +              agent.model_parameters.streamUsage = false;
 +              agent.model_parameters.useResponsesApi = false;
++              // SDK 전송 형식은 고정하고 실제 모델은 선택한 게이트웨이가 정한다.
++              agent.model_parameters.model = 'prompt-airlock';
 +              agent.model_parameters.configuration = {
 +                ...configuration,
 +                maxRetries: 0,
@@ -117,8 +119,8 @@ diff --git a/api/server/services/Endpoints/agents/promptAirlockApproval.js b/api
 new file mode 100644
 --- /dev/null
 +++ b/api/server/services/Endpoints/agents/promptAirlockApproval.js
-@@ -0,0 +1,281 @@
-+const { readFileSync } = require('node:fs');
+@@ -0,0 +1,346 @@
++const { openSync, readSync, closeSync, readFileSync } = require('node:fs');
 +const { request } = require('node:https');
 +const { randomUUID } = require('node:crypto');
 +const { performance } = require('node:perf_hooks');
@@ -130,6 +132,45 @@ new file mode 100644
 +const lifetime = 300_000;
 +const limit = 44 * 1024 * 1024;
 +const jsonHeaders = { 'Content-Type': 'application/json' };
++
++function readModelRoutes(file) {
++  const bytes = Buffer.alloc(32_769);
++  const fd = openSync(file, 'r');
++  let size = 0;
++  try {
++    while (size < bytes.length) {
++      const read = readSync(fd, bytes, size, bytes.length - size, null);
++      if (!read) break;
++      size += read;
++    }
++  } finally {
++    closeSync(fd);
++  }
++  if (size === bytes.length) throw new Error('Invalid Prompt Airlock model routes');
++  const document = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size)));
++  if (Object.keys(document ?? {}).length !== 1 || !Array.isArray(document.models)) {
++    throw new Error('Invalid Prompt Airlock model routes');
++  }
++  const routes = new Map();
++  const origins = new Set();
++  for (const row of document.models) {
++    const { id, label, origin } = row ?? {};
++    if (Object.keys(row ?? {}).length !== 3 ||
++        typeof id !== 'string' || !/^[a-z0-9][a-z0-9_.-]{0,79}(?![\s\S])/.test(id) || routes.has(id) ||
++        typeof label !== 'string' || !label || [...label].length > 80 || /[\x00-\x1f\x7f]/.test(label) ||
++        !isLocalOrigin(origin) || origins.has(origin)) {
++      throw new Error('Invalid Prompt Airlock model routes');
++    }
++    routes.set(id, origin);
++    origins.add(origin);
++  }
++  return routes;
++}
++
++function isLocalOrigin(origin) {
++  return typeof origin === 'string' && /^https:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}(?![\s\S])/.test(origin) &&
++    Number(origin.slice(18)) <= 65535;
++}
 +
 +function gatewayTransport(origin, ca, token) {
 +  return (path, body, signal) =>
@@ -224,12 +265,18 @@ new file mode 100644
 +}
 +
 +function createApproval({ origin, webOrigin, user, post, findSession, getJob,
-+  now = () => performance.now() }) {
++  routes, connect, now = () => performance.now() }) {
 +  let pending;
 +  let busy = false;
 +  // 재시작 직전에 승인된 요청이 새 프로세스에서 소비될 수 있는 시간을 비운다.
 +  let quietUntil = lifetime;
-+  const prefix = `${origin}/console/confirm?token=`;
++  function hasModel(model) {
++    try {
++      return routes ? routes().has(model) : model === 'prompt-airlock';
++    } catch {
++      return false;
++    }
++  }
 +
 +  async function session(req) {
 +    if (req.authStrategy !== 'jwt' || req.user?.id !== user || req.user.provider !== 'local' ||
@@ -288,7 +335,7 @@ new file mode 100644
 +      if (busy || now() < quietUntil) {
 +        return local('unavailable');
 +      }
-+      if (!supportedBody(init.body, model)) {
++      if (!supportedBody(init.body, 'prompt-airlock')) {
 +        throw new Error('Unsupported gateway request');
 +      }
 +      const job = await getJob(streamId);
@@ -297,6 +344,23 @@ new file mode 100644
 +          signal.aborted || busy || now() < quietUntil) {
 +        return local('unavailable');
 +      }
++      let selectedOrigin;
++      let send;
++      try {
++        selectedOrigin = routes ? routes().get(model) : origin;
++        if (!selectedOrigin) return local('unavailable');
++        send = routes ? connect(selectedOrigin) : post;
++      } catch {
++        return local('unavailable');
++      }
++      // 목록 갱신으로 제거되거나 경로가 바뀐 모델은 승인과 재전송을 중단한다.
++      const sendToSelected = (path, payload, requestSignal) => {
++        if (routes && routes().get(model) !== selectedOrigin) {
++          throw new Error('Prompt Airlock model route changed');
++        }
++        return send(path, payload, requestSignal);
++      };
++      const prefix = selectedOrigin + '/console/confirm?token=';
 +      const body = Buffer.from(init.body);
 +      const disconnected = new AbortController();
 +      const liveSignal = AbortSignal.any([signal, disconnected.signal, ...(init.signal ? [init.signal] : [])]);
@@ -304,7 +368,7 @@ new file mode 100644
 +      busy = true;
 +      try {
 +        job.emitter.on('allSubscribersLeft', () => disconnected.abort());
-+        const first = await post(chat, body, liveSignal);
++        const first = await sendToSelected(chat, body, liveSignal);
 +        const decision = classify(first, prefix);
 +        if (decision.state === 'complete') {
 +          return new Response(first.raw, { headers: jsonHeaders });
@@ -338,11 +402,11 @@ new file mode 100644
 +        }
 +        // 승인 결과가 불분명하면 원래 표지가 만료될 때까지 같은 출처의 신규 요청을 막는다.
 +        quietUntil = received + lifetime;
-+        const approval = await post(approve, Buffer.from(JSON.stringify({ token: decision.token })), liveSignal);
++        const approval = await sendToSelected(approve, Buffer.from(JSON.stringify({ token: decision.token })), liveSignal);
 +        if (approval.status !== 200 || approval.data?.approved !== true || !await canReplay()) {
 +          return local('unavailable');
 +        }
-+        const replay = await post(chat, body, liveSignal);
++        const replay = await sendToSelected(chat, body, liveSignal);
 +        const final = classify(replay, prefix).state;
 +        if (final !== 'complete') {
 +          return local(final === 'blocked' ? 'blocked' : 'delivery_unknown');
@@ -358,7 +422,7 @@ new file mode 100644
 +    };
 +  }
 +
-+  return { session, action, transport };
++  return { session, action, transport, hasModel };
 +}
 +
 +let singleton;
@@ -373,10 +437,11 @@ new file mode 100644
 +    const origin = process.env.PROMPT_AIRLOCK_GATEWAY_ORIGIN;
 +    const webOrigin = process.env.DOMAIN_CLIENT;
 +    const user = process.env.PROMPT_AIRLOCK_APPROVAL_USER_ID;
-+    const gate = new URL(origin);
++    const routesFile = process.env.PROMPT_AIRLOCK_MODEL_ROUTES_FILE;
++    const gate = routesFile === undefined ? new URL(origin) : null;
 +    const app = new URL(webOrigin);
-+    if (gate.origin !== origin || gate.protocol !== 'https:' || gate.hostname !== '127.0.0.1' ||
-+        gate.port === '0' || app.origin !== webOrigin || !['http:', 'https:'].includes(app.protocol) ||
++    if ((gate && (gate.origin !== origin || gate.protocol !== 'https:' || gate.hostname !== '127.0.0.1' || gate.port === '0')) ||
++        app.origin !== webOrigin || !['http:', 'https:'].includes(app.protocol) ||
 +        !['localhost', '127.0.0.1'].includes(app.hostname) || !/^[a-f0-9]{24}$/.test(user)) {
 +      throw new Error('invalid config');
 +    }
@@ -389,7 +454,9 @@ new file mode 100644
 +    const { findSession } = require('~/models');
 +    singleton = createApproval({
 +      origin, webOrigin, user, findSession,
-+      post: gatewayTransport(origin, ca, token),
++      post: routesFile === undefined ? gatewayTransport(origin, ca, token) : undefined,
++      routes: routesFile === undefined ? undefined : () => readModelRoutes(routesFile),
++      connect: (target) => gatewayTransport(target, ca, token),
 +      getJob: (id) => GenerationJobManager.getJob(id),
 +    });
 +    return singleton;
@@ -398,7 +465,7 @@ new file mode 100644
 +  }
 +}
 +
-+module.exports = { endpoint, configured, createApproval };
++module.exports = { endpoint, configured, createApproval, readModelRoutes };
 diff --git a/client/src/components/Chat/ChatView.tsx b/client/src/components/Chat/ChatView.tsx
 --- a/client/src/components/Chat/ChatView.tsx
 +++ b/client/src/components/Chat/ChatView.tsx
@@ -660,3 +727,32 @@ diff --git a/packages/chat/src/components/messages/MessagesView.tsx b/packages/c
    const autoScroll = host.useAutoScroll();
    const {
      contentRef,
+diff --git a/api/server/services/Config/loadConfigModels.js b/api/server/services/Config/loadConfigModels.js
+--- a/api/server/services/Config/loadConfigModels.js
++++ b/api/server/services/Config/loadConfigModels.js
+@@ -1,5 +1,6 @@
+ const { createLoadConfigModels, fetchModels } = require('@librechat/api');
+ const { getAppConfig } = require('./app');
+ const db = require('~/models');
++const { endpoint, readModelRoutes } = require('../Endpoints/agents/promptAirlockApproval');
+ 
+ const loadConfigModels = createLoadConfigModels({
+@@ -8,4 +9,17 @@
+   fetchModels,
+ });
+ 
+-module.exports = loadConfigModels;
++module.exports = async (req, requestedEndpoint) => {
++  const base = await loadConfigModels(req, requestedEndpoint);
++  const file = process.env.PROMPT_AIRLOCK_MODEL_ROUTES_FILE;
++  if (file === undefined || (requestedEndpoint && requestedEndpoint !== endpoint)) {
++    return base;
++  }
++  let models = [];
++  try {
++    if (req.user?.id === process.env.PROMPT_AIRLOCK_APPROVAL_USER_ID) {
++      models = [...readModelRoutes(file).keys()];
++    }
++  } catch {}
++  return { ...base, [endpoint]: models };
++};

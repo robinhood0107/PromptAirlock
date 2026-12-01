@@ -1,6 +1,8 @@
 import asyncio
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -124,6 +126,54 @@ class PipeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.run_pipe(), plugin.FAILED)
         self.assertEqual(await self.run_pipe(), plugin.BUSY)
         self.assertEqual(self.paths(), [plugin.CHAT, plugin.APPROVE])
+
+    async def test_published_model_selects_request_and_confirmation_gateway(self):
+        selected_origin = "https://127.0.0.1:18744"
+        with tempfile.TemporaryDirectory() as workspace:
+            self.pipe.routes_file = Path(workspace) / "models.json"
+            self.pipe.routes_file.write_text(json.dumps({"models": [
+                {"id": "cli-chat", "label": "CLI", "origin": ORIGIN},
+                {"id": "cloud-chat", "label": "Vertex", "origin": selected_origin},
+            ]}), encoding="utf-8")
+            self.assertEqual(self.pipe._list_models(), [
+                {"id": "cli-chat", "name": "CLI"}, {"id": "cloud-chat", "name": "Vertex"},
+            ])
+            self.pipe._config.return_value = (selected_origin, 18744, None, "synthetic-source", "owner")
+            self.pipe._post.side_effect = [CONFIRM, APPROVED, COMPLETE]
+            self.assertEqual(await self.run_pipe(body=BODY | {"model": "pipe.cloud-chat"}), "합성 답변")
+            self.pipe._config.assert_called_once_with("cloud-chat")
+            first, _, replay = self.pipe._post.call_args_list
+            self.assertEqual(first.args[0], replay.args[0])
+            self.assertEqual(first.args[2], replay.args[2])
+            self.assertEqual(json.loads(first.args[2])["model"], "cloud-chat")
+
+    async def test_catalog_removal_while_pending_prevents_approval(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            self.pipe.routes_file = Path(workspace) / "models.json"
+            self.pipe.routes_file.write_text(json.dumps({"models": [
+                {"id": "cli-chat", "label": "CLI", "origin": ORIGIN},
+            ]}), encoding="utf-8")
+            body = BODY | {"model": "pipe.cli-chat"}
+            self.pipe._post.return_value = CONFIRM
+
+            async def remove_model(_event):
+                self.pipe.routes_file.write_text('{"models":[]}', encoding="utf-8")
+                return True
+
+            self.event.side_effect = remove_model
+            self.assertEqual(await self.run_pipe(body=body), plugin.FAILED)
+            self.assertEqual(await self.run_pipe(body=body), plugin.UNAVAILABLE)
+            self.assertEqual(self.paths(), [plugin.CHAT])
+
+    def test_catalog_rejects_non_local_and_ambiguous_routes(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            path = Path(workspace) / "models.json"
+            row = {"id": "cli-chat", "label": "CLI", "origin": ORIGIN}
+            for models in ([row, row | {"id": "cloud-chat"}], [row | {"origin": "https://127.0.0.1:70000"}],
+                           [row | {"origin": ORIGIN + "/path"}], [row | {"origin": "https://example.test:18743"}]):
+                path.write_text(json.dumps({"models": models}), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    plugin.model_routes(path)
 
     def test_urls_and_malformed_confirmation_fail_closed(self):
         for link in (f"{ORIGIN}/console/confirm?token={MARK}#x",

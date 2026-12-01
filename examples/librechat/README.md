@@ -8,7 +8,7 @@
 |---|---|
 | LibreChat v0.8.9 | d4e85d2205c78413ee27d631d7e3b7313556f21d |
 | 위 커밋의 공식 소스 tar.gz SHA-256 | 619e7c75b203df7e451e186ae9189faa289f3ba846afe4b11fd7a4a4abe1ee08 |
-| 이 디렉터리의 approval.patch SHA-256 | aaa7ea54b6c4159b1589880aeeb2b84a4dc078f0da42e0e2253a521c425ed397 |
+| 이 디렉터리의 approval.patch SHA-256 | 2f5b8036cd6ccb14f9c8afaec1bc3ea2c003c9d62aea99396fea38da000ac897 |
 | 이 디렉터리의 Dockerfile.approval SHA-256 | 648165d82be8ccefbf5f90962506ad774c8da83ac788cd2ca7557cb626425b34 |
 
 고정 소스 압축 파일의 SHA-256을 확인하고 별도 Linux 빌드 경로에 풉니다. 업스트림의 외부 개발용 심볼릭 링크 `prep-stream-dev-restack`는 제외합니다. 원본 MIT 라이선스 및 고지는 [LICENSE.LibreChat](LICENSE.LibreChat)에 있으며 실제 이미지에도 원본 고지를 포함합니다. 아래의 `example_dir`과 `source_dir`은 각각 이 예제와 압축을 푼 고정 소스의 절대 경로입니다.
@@ -40,6 +40,8 @@ Dockerfile은 빌드 이미지의 다이제스트와 로컬 검수에서 사용�
    자격 파일의 값은 브라우저에 제공하지 않습니다. 게이트웨이의 CA와 IP 검증은 앱 서버에서 수행합니다. 같은 출처를 다른 사용자·앱·직접 채팅 요청과 공유하면 이 예제의 전송 확인 범위를 벗어납니다.
 
 4. 초기 앱 기동의 5분 보호 대기를 채운 뒤 새 대화에서 **Prompt Airlock Approval**을 선택합니다. 기본 비스트리밍 설정을 사용합니다. 화면에 확인이 나타날 때까지 게이트웨이는 외부로 보내지 않습니다.
+
+여러 모델을 노출하려면 [중앙 모델 목록 설정](../../docs/central-model-routing.md#librechat)을 따릅니다. 기존 단일 모델 설정도 사용할 수 있습니다.
 
 ## 확인 화면과 검수
 
