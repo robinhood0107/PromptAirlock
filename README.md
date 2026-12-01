@@ -2,6 +2,8 @@
 
 외부 LLM으로 보내는 프롬프트의 개인정보를 가명 token으로 바꾸고 응답에서 원래 값을 복원하는 보안 중계 Gateway입니다. HTTPS API, 별도 프로세스의 Rust Vault, 문서 검사, 미리보기와 로컬 승인을 제공합니다. 코드 구조는 [구성 안내](docs/structure.md), 외부 의존성은 [의존성과 라이선스](docs/dependencies.md), 설계 결정은 [ADR 목록](docs/adr/README.md)에 있습니다.
 
+학생의 학습과 교육을 위해 시작한 프로젝트입니다.
+
 ## 구성
 
 | 경로 | 내용 |
