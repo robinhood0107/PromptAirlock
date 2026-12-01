@@ -127,6 +127,34 @@ class PipeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.run_pipe(), plugin.BUSY)
         self.assertEqual(self.paths(), [plugin.CHAT, plugin.APPROVE])
 
+    async def test_known_provider_error_after_approval_clears_the_same_route(self):
+        for code, message in plugin.PROVIDER_DENIALS.items():
+            with self.subTest(code=code):
+                self.pipe._post.reset_mock()
+                denied = (502, {"error": {"code": code, "message": "공급자 임의 본문"}})
+                self.pipe._post.side_effect = [CONFIRM, APPROVED, denied, COMPLETE]
+                self.assertEqual(await self.run_pipe(), message)
+                self.assertEqual(self.paths(), [plugin.CHAT, plugin.APPROVE, plugin.CHAT])
+                self.assertEqual(await self.run_pipe(), "합성 답변")
+
+    async def test_ambiguous_replay_blocks_only_the_selected_gateway(self):
+        selected = "https://127.0.0.1:18744"
+        with tempfile.TemporaryDirectory() as workspace:
+            self.pipe.routes_file = Path(workspace) / "models.json"
+            self.pipe.routes_file.write_text(json.dumps({"models": [
+                {"id": "cloud", "label": "Cloud", "origin": ORIGIN},
+                {"id": "local", "label": "Local", "origin": selected},
+            ]}), encoding="utf-8")
+            self.pipe._config.side_effect = lambda model: (
+                ORIGIN if model == "cloud" else selected, 18743 if model == "cloud" else 18744,
+                None, "synthetic-source", "owner",
+            )
+            self.pipe._post.side_effect = [CONFIRM, APPROVED, OSError("lost reply"), COMPLETE]
+            self.assertEqual(await self.run_pipe(body=BODY | {"model": "pipe.cloud"}), plugin.FAILED)
+            self.assertEqual(await self.run_pipe(body=BODY | {"model": "pipe.cloud"}), plugin.BUSY)
+            self.assertEqual(await self.run_pipe(body=BODY | {"model": "pipe.local"}), "합성 답변")
+            self.assertEqual(self.paths(), [plugin.CHAT, plugin.APPROVE, plugin.CHAT, plugin.CHAT])
+
     async def test_published_model_selects_request_and_confirmation_gateway(self):
         selected_origin = "https://127.0.0.1:18744"
         with tempfile.TemporaryDirectory() as workspace:
