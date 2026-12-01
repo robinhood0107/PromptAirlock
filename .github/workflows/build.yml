@@ -17,6 +17,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  repository-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.14.0'
+      - name: Prepare Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12.10'
+      - name: Verify documents and package versions
+        run: node .github/scripts/check-repo-contracts.mjs
+      - name: Test approval and repository contracts
+        run: node --test .github/scripts/check-repo-contracts.test.mjs examples/approval-contract.test.mjs examples/publish-model-routes.test.mjs examples/librechat/model-routes.test.cjs
+      - name: Test the Open WebUI adapter
+        run: python -B -m unittest discover -s examples/open-webui -q
+
   linux-gcc14:
     runs-on: ubuntu-24.04
     # protobuf 처럼 큰 의존성을 처음 빌드할 때를 위한 여유. 캐시가 차면 수 분 안에 끝난다.
@@ -36,14 +59,19 @@ jobs:
           echo "VCPKG_DEFAULT_BINARY_CACHE=$HOME/vcpkg-cache" >> "$GITHUB_ENV"
           echo "VCPKG_DISABLE_METRICS=1" >> "$GITHUB_ENV"
           mkdir -p "$HOME/vcpkg-cache"
+          vcpkg_commit="$(python3 -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')"
+          [[ "$vcpkg_commit" =~ ^[0-9a-f]{40}$ ]]
           git clone --quiet https://github.com/microsoft/vcpkg "$HOME/vcpkg"
+          git -C "$HOME/vcpkg" checkout --quiet --detach "$vcpkg_commit"
+          test "$(git -C "$HOME/vcpkg" rev-parse HEAD)" = "$vcpkg_commit"
           "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          "$HOME/vcpkg/vcpkg" version
 
       - name: Restore vcpkg binary cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/vcpkg-cache
-          key: vcpkg-ubuntu-24.04-gcc14-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-ubuntu-24.04-gcc14-${{ hashFiles('vcpkg.json', 'vault/rust-toolchain.toml') }}
           # 의존성이 바뀌어도 이전 캐시의 패키지(gtest 등)는 다시 쓴다. vcpkg 는 패키지마다 따로 캐시한다.
           restore-keys: vcpkg-ubuntu-24.04-gcc14-
 
