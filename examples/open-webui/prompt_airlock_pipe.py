@@ -26,12 +26,45 @@ BLOCKED = "보호 정책에 따라 차단됐습니다. 입력을 수정해 주�
 FAILED = "게이트웨이의 처리 결과를 확인하지 못했습니다. 자동으로 다시 보내지 않습니다."
 BUSY = "이 출처에서 다른 요청을 처리 중이거나 앞선 승인 상태를 확인할 수 없습니다."
 TEXT_ONLY = "이 연결은 텍스트 대화만 지원합니다. 첨부 또는 도구가 포함된 요청은 보내지 않았습니다."
+PROVIDER_DENIALS = {
+    "provider_rate_limited": "모델 제공자의 요청 한도에 도달했습니다. 다른 모델을 선택해 새 요청을 보낼 수 있습니다.",
+    "provider_auth_error": "모델 제공자가 인증 설정 또는 권한을 거부했습니다. 관리자에게 연결 확인을 요청해 주세요.",
+}
+MODEL_ID = re.compile(r"[a-z0-9][a-z0-9_.-]{0,79}", re.ASCII)
+GATEWAY_ORIGIN = re.compile(r"https://127\.0\.0\.1:[1-9][0-9]{0,4}", re.ASCII)
+
+
+def model_routes(filename):
+    with open(filename, "rb") as file:
+        raw = file.read(32769)
+    if len(raw) > 32768:
+        raise ValueError("invalid_model_routes")
+    doc = json.loads(raw)
+    if not isinstance(doc, dict) or set(doc) != {"models"} or not isinstance(doc["models"], list):
+        raise ValueError("invalid_model_routes")
+    routes = {}
+    origins = set()
+    for row in doc["models"]:
+        if not isinstance(row, dict) or set(row) != {"id", "label", "origin"}:
+            raise ValueError("invalid_model_routes")
+        key, label, origin = row["id"], row["label"], row["origin"]
+        if (not isinstance(key, str) or not MODEL_ID.fullmatch(key) or key in routes
+                or not isinstance(label, str) or not 1 <= len(label) <= 80
+                or any(ord(char) < 32 or ord(char) == 127 for char in label)
+                or not isinstance(origin, str) or not GATEWAY_ORIGIN.fullmatch(origin)
+                or urlsplit(origin).port is None or origin in origins):
+            raise ValueError("invalid_model_routes")
+        routes[key] = (label, origin)
+        origins.add(origin)
+    return routes
 
 
 def classify(status, data, origin):
     error = data.get("error")
     notice = data.get("prompt_airlock")
     code = error.get("code") if isinstance(error, dict) else None
+    if status == 502 and "prompt_airlock" not in data and isinstance(code, str) and code in PROVIDER_DENIALS:
+        return code, PROVIDER_DENIALS[code]
     decision = notice.get("decision") if isinstance(notice, dict) else None
     if (status == 200 and decision == "blocked") or (status == 400 and code == "entity_blocked") or (
         status == 403 and code in {"grade_classified", "grade_sensitive", "grade_unresolved"}
@@ -56,7 +89,7 @@ def classify(status, data, origin):
     return "error", None
 
 
-def encode_chat(body, files, metadata):
+def encode_chat(body, files, metadata, model="prompt-airlock"):
     if files or any(body.get(key) or metadata.get(key) for key in ("files", "tools", "tool_ids")):
         return None
     messages = body.get("messages")
@@ -75,7 +108,7 @@ def encode_chat(body, files, metadata):
     if selected[-1]["role"] != "user":
         return None
     raw = json.dumps(
-        {"model": "prompt-airlock", "messages": selected, "stream": False},
+        {"model": model, "messages": selected, "stream": False},
         ensure_ascii=False, separators=(",", ":"),
     ).encode()
     return raw if len(raw) <= REQUEST_LIMIT else None
@@ -84,11 +117,25 @@ def encode_chat(body, files, metadata):
 class Pipe:
     def __init__(self):
         self.busy = False
-        self.paused_until = 0
+        self.paused_until = {}
+        self.routes_file = os.getenv("PROMPT_AIRLOCK_MODEL_ROUTES_FILE")
+        if self.routes_file is not None:
+            self.pipes = self._list_models
 
-    def _config(self):
-        origin = os.environ["PROMPT_AIRLOCK_PIPE_ORIGIN"]
-        if not re.fullmatch(r"https://127\.0\.0\.1:[1-9][0-9]{0,4}", origin):
+    def _list_models(self):
+        try:
+            return [{"id": key, "name": label} for key, (label, _) in model_routes(self.routes_file).items()]
+        except (OSError, ValueError):
+            return []
+
+    def _model_origin(self, model):
+        if self.routes_file is None:
+            return os.environ["PROMPT_AIRLOCK_PIPE_ORIGIN"]
+        return model_routes(self.routes_file)[model][1]
+
+    def _config(self, model="prompt-airlock"):
+        origin = self._model_origin(model)
+        if not GATEWAY_ORIGIN.fullmatch(origin):
             raise ValueError("invalid_gateway_origin")
         port = urlsplit(origin).port
         ca = ssl.create_default_context(cafile=os.environ["PROMPT_AIRLOCK_PIPE_CA_FILE"])
@@ -140,28 +187,43 @@ class Pipe:
         session, chat, message = (metadata.get(key) for key in ("session_id", "chat_id", "message_id"))
         if not all(isinstance(value, str) and value for value in (session, chat, message)):
             return UNAVAILABLE
+        model = "prompt-airlock"
         try:
-            config = self._config()
+            if self.routes_file is not None:
+                selected = body.get("model")
+                if not isinstance(selected, str) or "." not in selected:
+                    return UNAVAILABLE
+                model = selected.partition(".")[2]
+                if model not in model_routes(self.routes_file):
+                    return UNAVAILABLE
+            config = self._config(model)
             owner = config[4]
             if owner != (__user__ or {}).get("id") or metadata.get("user_id") != owner:
                 return UNAVAILABLE
-            raw = encode_chat(body, __files__, metadata)
+            raw = encode_chat(body, __files__, metadata, model)
             if raw is None:
                 return TEXT_ONLY
             if not await self._authorized(__request__, owner, session, chat):
                 return UNAVAILABLE
         except Exception:
             return FAILED
-        if self.busy or time.monotonic() < self.paused_until:
+        if self.busy or time.monotonic() < self.paused_until.get(config[0], 0):
             return BUSY
+        self.paused_until.pop(config[0], None)
 
         self.busy = True
         deadline = time.monotonic() + LIFETIME
+
+        async def post(path, payload):
+            if self.routes_file is not None and self._model_origin(model) != config[0]:
+                raise ValueError("model_route_changed")
+            return await asyncio.to_thread(self._post, config, path, payload)
+
         try:
-            status, data = await asyncio.to_thread(self._post, config, CHAT, raw)
+            status, data = await post(CHAT, raw)
             state, value = classify(status, data, config[0])
             if state != "confirm":
-                return value if state == "complete" else BLOCKED if state == "blocked" else FAILED
+                return value if state == "complete" or state in PROVIDER_DENIALS else BLOCKED if state == "blocked" else FAILED
             received = time.monotonic()
             if received >= deadline or not await self._authorized(__request__, owner, session, chat):
                 return CANCELLED
@@ -178,17 +240,18 @@ class Pipe:
             if answer is not True or not await self._authorized(__request__, owner, session, chat) or time.monotonic() >= deadline:
                 return CANCELLED
 
-            self.paused_until = received + LIFETIME
+            self.paused_until[config[0]] = received + LIFETIME
             approval = json.dumps({"token": value}, separators=(",", ":")).encode()
-            status, data = await asyncio.to_thread(self._post, config, APPROVE, approval)
+            status, data = await post(APPROVE, approval)
             if status != 200 or data.get("approved") is not True:
                 return FAILED
             if not await self._authorized(__request__, owner, session, chat) or time.monotonic() >= deadline:
                 return CANCELLED
-            status, data = await asyncio.to_thread(self._post, config, CHAT, raw)
+            status, data = await post(CHAT, raw)
             state, value = classify(status, data, config[0])
-            if state == "complete":
-                self.paused_until = 0
+            if state == "complete" or state in PROVIDER_DENIALS:
+                # 명시적 제공자 거절은 게이트웨이가 승인 표지를 소모한 뒤에만 반환한다.
+                self.paused_until.pop(config[0], None)
                 return value
             return BLOCKED if state == "blocked" else FAILED
         except Exception:

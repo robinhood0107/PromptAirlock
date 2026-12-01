@@ -1,0 +1,14 @@
+{
+  "models": [
+    {
+      "id": "cli-chat",
+      "label": "로컬 CLI",
+      "origin": "https://127.0.0.1:18743"
+    },
+    {
+      "id": "cloud-chat",
+      "label": "관리형 모델",
+      "origin": "https://127.0.0.1:18744"
+    }
+  ]
+}
