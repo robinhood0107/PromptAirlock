@@ -2,6 +2,8 @@
 
 외부 LLM으로 보내는 프롬프트의 개인정보를 가명 token으로 바꾸고 응답에서 원래 값을 복원하는 보안 중계 Gateway입니다. HTTPS API, 별도 프로세스의 Rust Vault, 문서 검사, 미리보기와 로컬 승인을 제공합니다. 코드 구조는 [구성 안내](docs/structure.md), 외부 의존성은 [의존성과 라이선스](docs/dependencies.md), 설계 결정은 [ADR 목록](docs/adr/README.md)에 있습니다.
 
+학생의 학습과 교육을 위해 시작한 프로젝트입니다.
+
 ## 구성
 
 | 경로 | 내용 |
@@ -92,11 +94,11 @@ Windows win-debug 실행 파일은 build/win-debug/apps/prompt-airlock/prompt-ai
 
 ## 로컬 콘솔과 채팅 앱
 
-[로컬 콘솔](docs/local-console.md)은 미리보기, 문서 검사, 연결 상태, 확인 목록과 관리자 조회를 제공합니다. 파일 입력과 제한은 [문서 파일 입력](docs/file-input.md)에 있습니다. Open WebUI와 Chatbox는 설치하지 않고, 기존 Chat Completions API의 로컬 연결만 [호환 앱 연결 안내](docs/compatible-chat-apps.md)에서 설명합니다.
+시작은 위의 [네이티브 빌드와 시험](#네이티브-빌드와-시험)과 [로컬 mock 연동 가이드](docs/local-mock-smoke.md)를 따릅니다. 설치 묶음은 [로컬 설치 안내](deploy/native/README.md)를 확인하세요.
 
-LibreChat는 선택적 외부 앱이며 공식 이미지를 수정하거나 제품에 포함하지 않습니다. 앱과 MongoDB만 로컬 compose 프로젝트로 실행하는 절차, 저장·보존·백업 안내는 [LibreChat 배포 안내](deploy/librechat/README.md)를 확인하세요.
+LibreChat과 Open WebUI의 선택형 연결, 사용 시나리오와 오류 보고는 [두 채팅 앱 연결과 사용](docs/chat-app-guide.md)에 있습니다. 두 앱의 지원 파일과 승인 동작이 다르므로 사용 전 해당 안내를 확인하세요. 여러 모델의 운영자 설정은 [중앙 모델 목록](docs/central-model-routing.md)을 참고하세요. 기본 LibreChat 배포와 데이터 보존은 [LibreChat 배포 안내](deploy/librechat/README.md), 다른 앱 연결은 [호환 앱 연결 안내](docs/compatible-chat-apps.md)를 따릅니다.
 
-배포 전 실행할 시험과 확인 범위는 [검증 안내](docs/verification.md)를 참고하세요.
+배포 전에는 [검증 안내](docs/verification.md)를 확인하고, 운영자는 [로컬 콘솔](docs/local-console.md)에서 미리보기와 관리자 조회를 사용합니다. 문서 처리 제한은 [문서 파일 입력](docs/file-input.md)에 있습니다.
 
 ## 라이선스
 
