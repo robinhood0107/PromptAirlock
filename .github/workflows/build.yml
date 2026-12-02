@@ -84,4 +84,4 @@ jobs:
 
       - name: Configure, build and test
         shell: bash
-        run: cmake --workflow --preset linux-gcc14
+        run: tools/wsl-dev.sh cmake --workflow --preset linux-gcc14
