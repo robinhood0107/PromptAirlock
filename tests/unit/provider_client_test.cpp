@@ -602,8 +602,13 @@ TEST(ProviderCredential, ReadsOnlyProtectedFiles) {
     };
     // 보호하지 않은 평문 파일은 읽지 않는다(Windows: DPAPI 아님, Linux: 다른 사용자 권한 있음)
     std::filesystem::remove(dir / "pa-cred-plain.txt");
-    EXPECT_EQ(pv::load_credential(write("pa-cred-plain.txt", "sk-test-123\n", false)).error(),
-              pv::CredentialError::NotProtected);
+    const auto plain_path = write("pa-cred-plain.txt", "sk-test-123\n", false);
+#ifndef _WIN32
+    std::filesystem::permissions(plain_path, std::filesystem::perms::group_read, std::filesystem::perm_options::add);
+#endif
+    const auto unprotected = pv::load_credential(plain_path);
+    ASSERT_FALSE(unprotected.has_value());
+    EXPECT_EQ(unprotected.error(), pv::CredentialError::NotProtected);
     const auto sealed = pv::protect_credential("sk-test-123\r\n");
     ASSERT_TRUE(sealed.has_value());
     std::filesystem::remove(dir / "pa-cred-ok.bin");
