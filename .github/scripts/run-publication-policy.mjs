@@ -62,20 +62,24 @@ function makeInspector(api, root, policy) {
     seenBlobs.add(blobSha);
   }
 
-  async function inspectTree(treeSha) {
+  async function loadTree(treeSha) {
     if (!shaPattern.test(treeSha)) throw new Error('Invalid tree identifier.');
-    if (seenTrees.has(treeSha)) return;
-    seenTrees.add(treeSha);
     const tree = await api(`${root}/git/trees/${treeSha}?recursive=1`);
     if (tree.truncated !== false || !Array.isArray(tree.tree)) {
       throw new Error('Publication tree is incomplete.');
     }
-    for (const entry of tree.tree) {
+    return tree.tree;
+  }
+
+  async function inspectTree(treeSha) {
+    if (seenTrees.has(treeSha)) return;
+    for (const entry of await loadTree(treeSha)) {
       policy.inspectText(entry.path, 'file path');
       if (entry.type === 'tree') continue;
       if (entry.type !== 'blob') throw new Error('External repository content requires review.');
       await inspectBlob(entry.path, entry.sha);
     }
+    seenTrees.add(treeSha);
   }
 
   // 커밋 하나의 메타데이터와 그 커밋이 바꾼 파일만 검사한다. 모든 커밋의 변경을 보면 모든 tree 를 본 것과 같다.
@@ -89,13 +93,20 @@ function makeInspector(api, root, policy) {
     if (!Array.isArray(detail.files) || detail.files.length >= 300) {
       throw new Error('Commit changes require manual review.');
     }
+    let entries;
     for (const file of detail.files) {
       if (typeof file.previous_filename === 'string') policy.inspectText(file.previous_filename, 'file path');
       if (file.status === 'removed') {
         policy.inspectText(file.filename, 'file path');
         continue;
       }
-      await inspectBlob(file.filename, file.sha);
+      let blobSha = file.sha;
+      if (blobSha === null) {
+        // 권한만 바뀐 파일은 GitHub가 SHA를 null로 반환하므로 해당 커밋 트리에서 찾는다.
+        entries ??= await loadTree(detail.commit.tree?.sha);
+        blobSha = entries.find((entry) => entry.path === file.filename && entry.type === 'blob')?.sha;
+      }
+      await inspectBlob(file.filename, blobSha);
     }
     seenCommits.add(commitSha);
   }

@@ -212,14 +212,14 @@ test('API paths allow compare ranges but not parent segments', async () => {
 });
 
 function fixtureApi({ text = 'Neutral source', truncated = false, changed = false, failCommits = false, failPullList = false,
-  tooManyFiles = false } = {}) {
+  tooManyFiles = false, modeOnly = false, treePath = 'src/core.cpp' } = {}) {
   const writes = [];
   let pullReads = 0;
   const pull = { number: 1, title: 'chore: add checks', body: '', state: 'open', user: { login: 'owner' },
     head: { sha, ref: 'chore/checks' }, base: { ref: 'main' } };
   const files = tooManyFiles
     ? Array.from({ length: 300 }, (_, i) => ({ filename: `f${i}.txt`, status: 'added', sha: blobSha }))
-    : [{ filename: 'src/core.cpp', status: 'modified', sha: blobSha }];
+    : [{ filename: 'src/core.cpp', status: 'modified', sha: modeOnly ? null : blobSha }];
   const api = async (path, method, body) => {
     if (method === 'POST') { writes.push({ path, ...body }); return {}; }
     const tail = path.replace('repos/owner/repository', '');
@@ -239,14 +239,16 @@ function fixtureApi({ text = 'Neutral source', truncated = false, changed = fals
     if (tail.startsWith('/compare/')) return { commits: [{ sha }] };
     if (tail === `/commits/${sha}`) {
       if (failCommits) throw new Error('Unavailable');
-      return { commit: { message: 'chore: initial work', author: { name: 'Owner' } }, files };
+      return { commit: { message: 'chore: initial work', author: { name: 'Owner' }, tree: { sha: treeSha } }, files };
     }
     if (tail.startsWith('/branches?')) return [{ name: 'main', commit: { sha } }];
     if (tail.startsWith('/commits?')) {
       if (failCommits) throw new Error('Unavailable');
       return [{ sha, commit: { message: 'chore: initial work', author: { name: 'Owner' }, tree: { sha: treeSha } } }];
     }
-    if (tail.startsWith('/git/trees/')) return { truncated, tree: [{ type: 'blob', path: 'src/core.cpp', sha: blobSha, size: Buffer.byteLength(text) }] };
+    if (tail === `/git/trees/${treeSha}?recursive=1`) {
+      return { truncated, tree: [{ type: 'blob', path: treePath, sha: blobSha, size: Buffer.byteLength(text) }] };
+    }
     if (tail.startsWith('/git/blobs/')) {
       return { encoding: 'base64', content: Buffer.from(text).toString('base64'), size: Buffer.byteLength(text) };
     }
@@ -268,8 +270,18 @@ test('PR audit binds the required status to the exact PR head', async () => {
   assert.ok(fixture.writes.every((entry) => entry.context === 'publication-policy'));
 });
 
+test('PR audit inspects a mode-only change using the exact commit tree', async () => {
+  const fixture = fixtureApi({ modeOnly: true });
+  const result = await auditPull({ ...fixture, repository, pattern, number: 1, writeStatuses: true });
+  assert.deepEqual(result, { commits: 1, files: 1 });
+  assert.equal(fixture.writes.at(-1).state, 'success');
+});
+
 for (const [name, options] of Object.entries({
   'forbidden file content': { text: 'SampleTool' },
+  'forbidden mode-only file content': { modeOnly: true, text: 'SampleTool' },
+  'missing mode-only file in the commit tree': { modeOnly: true, treePath: 'src/other.cpp' },
+  'truncated mode-only commit tree': { modeOnly: true, truncated: true },
   'binary content': { text: '\u0000binary' },
   'API failure': { failCommits: true },
   'too many changed files': { tooManyFiles: true },
