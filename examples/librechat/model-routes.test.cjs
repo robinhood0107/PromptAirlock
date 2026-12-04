@@ -131,6 +131,21 @@ test('재전송 결과가 불분명하면 그 게이트웨이만 보류한다', 
   assert.deepEqual(run.calls.at(-1), [origin, '/v1/chat/completions', raw]);
 });
 
+for (const [status, code, notice] of [[502, 'provider_timeout', /did not respond in time/],
+  [499, 'cancelled', /connection ended/]]) {
+  test(code + '은 일반 미확인 안내 대신 현재 상태를 설명한다', async (t) => {
+    const run = turn(t, { status, data: { error: { code, message: '내부 진단' } } });
+    await new Promise(setImmediate);
+    assert.equal((await run.act('POST', (await run.act('GET')).value.id)).status, 204);
+    const text = (await (await run.response).json()).choices[0].message.content;
+    assert.match(text, notice);
+    assert.doesNotMatch(text, /내부 진단/);
+    assert.equal(run.calls.length, 3);
+    assert.match((await (await run.begin('cloud')).json()).choices[0].message.content, /5 minutes/);
+    assert.equal(run.calls.length, 3);
+  });
+}
+
 test('지원하지 않는 대화 형식은 승인 없이 안내하고 다음 요청을 받는다', async (t) => {
   const run = turn(t, undefined, { status: 400, data: {
     error: { code: 'provider_input_unsupported', message: '내부 진단' },
