@@ -605,6 +605,33 @@ TEST_F(GatewayPipeline, LocalCliKeepsProtectedHistoryThroughApprovalAndEdit) {
     EXPECT_EQ(provider_calls_, 2);
 }
 
+TEST_F(GatewayPipeline, LocalCliSendsProtectedExtractedTextInsteadOfFileData) {
+    const std::string original = "계약 번호 S7-124 담당자 010-2345-6789";
+    const auto encoded = pa_test::documents::base64(original);
+    const json file = {{"type", "file"}, {"file", {{"filename", "sample-attachment.txt"},
+        {"file_data", "data:text/plain;base64," + encoded}}}};
+    const json question = {{"type", "text"}, {"text", "계약 번호와 연락처를 적어 주세요."}};
+    const auto request = json{{"messages", json::array({{{"role", "user"},
+        {"content", json::array({question, file})}}})}}.dump();
+    const auto pipeline = make(detectors_, gw::pipeline_in_flight_limit, gw::request_time_limit,
+                               {}, nullptr, PA_EXTRACT_EXE, gw::ProviderProtocol::LocalCliText);
+    answer_ = [](const std::string& sent) { return answer_with("S7-124 " + first_token(sent)); };
+    const auto reply = run(pipeline, request);
+    ASSERT_EQ(reply.status, 200u) << reply.body;
+    ASSERT_EQ(provider_calls_, 1);
+    ASSERT_EQ(sent_.size(), 1u);
+    const auto separator = sent_.front().find('\n');
+    ASSERT_NE(separator, std::string::npos);
+    const auto history = json::parse(sent_.front().substr(separator + 1));
+    ASSERT_TRUE(history[0]["content"].is_array());
+    EXPECT_EQ(history[0]["content"][0], question);
+    EXPECT_NE(history[0]["content"][1]["text"].get<std::string>().find("S7-124"), std::string::npos);
+    for (const auto& raw : {encoded, std::string("sample-attachment.txt"), std::string("010-2345-6789")}) {
+        EXPECT_EQ(sent_.front().find(raw), std::string::npos);
+    }
+    EXPECT_NE(reply.body.find("010-2345-6789"), std::string::npos);
+}
+
 TEST_F(GatewayPipeline, ApprovalIsOneUseAndCannotBeSpentByAnotherBodyOriginOrPreview) {
     std::atomic<int> calls{0};
     const auto pipeline = make(detectors_, gw::pipeline_in_flight_limit, gw::request_time_limit, fake_sentence(calls));

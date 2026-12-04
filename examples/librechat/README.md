@@ -8,7 +8,7 @@
 |---|---|
 | LibreChat v0.8.9 | d4e85d2205c78413ee27d631d7e3b7313556f21d |
 | 위 커밋의 공식 소스 tar.gz SHA-256 | 619e7c75b203df7e451e186ae9189faa289f3ba846afe4b11fd7a4a4abe1ee08 |
-| 이 디렉터리의 approval.patch SHA-256 | 2f5b0f5460a4d0e60d93e982a322d0103f54272020462d1433fab1dc637f95d8 |
+| 이 디렉터리의 approval.patch SHA-256 | ed6275fdd12062cf5e1b540bed9e7caaf349064fce1421b8750d60a1dc3d3d8b |
 | 이 디렉터리의 Dockerfile.approval SHA-256 | 648165d82be8ccefbf5f90962506ad774c8da83ac788cd2ca7557cb626425b34 |
 
 고정 소스 압축 파일의 SHA-256을 확인하고 별도 Linux 빌드 경로에 풉니다. 업스트림의 외부 개발용 심볼릭 링크 `prep-stream-dev-restack`는 제외합니다. 원본 MIT 라이선스 및 고지는 [LICENSE.LibreChat](LICENSE.LibreChat)에 있으며 실제 이미지에도 원본 고지를 포함합니다. 아래의 `example_dir`과 `source_dir`은 각각 이 예제와 압축을 푼 고정 소스의 절대 경로입니다.
