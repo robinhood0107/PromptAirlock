@@ -2,9 +2,11 @@
 // 하나라도 틀리면 기동하지 않는다. 모르는 키도 오류다(오타가 조용히 무시되지 않게).
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,9 +25,14 @@ struct ListenConfig {
     std::filesystem::path private_key;
 };
 
+enum class CliReasoningEffort : std::uint8_t { Low, Medium, High, XHigh, Max, Ultra };
+inline constexpr std::array<std::string_view, 6> cli_reasoning_effort_names = {
+    "low", "medium", "high", "xhigh", "max", "ultra"};
+
 struct CliConfig {
     std::filesystem::path executable;
     CliOutputFormat output_format = CliOutputFormat::Json;
+    std::optional<CliReasoningEffort> reasoning_effort = std::nullopt;
 };
 
 struct ProviderConfig {

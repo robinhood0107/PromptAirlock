@@ -146,7 +146,7 @@ Result parse_cli_config(const json& provider, const std::string& at, CliConfig& 
     if (!node) return std::unexpected(node.error());
     const json& cli = **node;
     const std::string field = at + ".cli";
-    if (auto r = only_keys(cli, {"executable", "result_format"}, field); !r) return r;
+    if (auto r = only_keys(cli, {"executable", "result_format", "reasoning_effort"}, field); !r) return r;
     auto executable = text(cli, "executable", field);
     auto format = text(cli, "result_format", field);
     if (!executable) return std::unexpected(executable.error());
@@ -162,6 +162,15 @@ Result parse_cli_config(const json& provider, const std::string& at, CliConfig& 
     if (*format == "json") out.output_format = CliOutputFormat::Json;
     else if (*format == "json_lines") out.output_format = CliOutputFormat::JsonLines;
     else return fail(ConfigProblem::InvalidValue, field + ".result_format");
+    if (cli.contains("reasoning_effort")) {
+        auto effort = text(cli, "reasoning_effort", field);
+        if (!effort) return std::unexpected(effort.error());
+        const auto level = std::ranges::find(cli_reasoning_effort_names, *effort);
+        if (out.output_format != CliOutputFormat::JsonLines || level == cli_reasoning_effort_names.end()) {
+            return fail(ConfigProblem::InvalidValue, field + ".reasoning_effort");
+        }
+        out.reasoning_effort = static_cast<CliReasoningEffort>(level - cli_reasoning_effort_names.begin());
+    }
     return {};
 }
 

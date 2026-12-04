@@ -187,6 +187,31 @@ TEST(GatewayConfig, LocalCliUsesOnlyAConfiguredExecutableAndResultFormat) {
 #endif
 }
 
+TEST(GatewayConfig, ReasoningEffortAcceptsOnlyKnownJsonLinesValues) {
+    auto j = valid();
+    j["provider"] = {{"protocol", "local_cli"}, {"model", "demo-alias"},
+                      {"cli", {{"executable", std::filesystem::temp_directory_path().string()},
+                               {"result_format", "json_lines"}}}};
+    auto& cli = j["provider"]["cli"];
+    auto config = parse(j);
+    ASSERT_TRUE(config);
+    EXPECT_FALSE(config->provider.cli.reasoning_effort);
+    for (const auto level : gw::cli_reasoning_effort_names) {
+        cli["reasoning_effort"] = level;
+        config = parse(j);
+        ASSERT_TRUE(config);
+        ASSERT_TRUE(config->provider.cli.reasoning_effort);
+        EXPECT_EQ(gw::cli_reasoning_effort_names.at(static_cast<std::size_t>(*config->provider.cli.reasoning_effort)), level);
+    }
+    cli["reasoning_effort"] = "high --unsafe";
+    expect_error(j, ConfigProblem::InvalidValue, "provider.cli.reasoning_effort");
+    cli["reasoning_effort"] = 2;
+    expect_error(j, ConfigProblem::WrongType, "provider.cli.reasoning_effort");
+    cli["reasoning_effort"] = "high";
+    cli["result_format"] = "json";
+    expect_error(j, ConfigProblem::InvalidValue, "provider.cli.reasoning_effort");
+}
+
 TEST(GatewayConfig, CredentialRotationRequiresOneRegisteredOrigin) {
     auto j = valid();
     j["provider"]["credential_rotation_origin"] = "dept-b";

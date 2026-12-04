@@ -10,6 +10,22 @@ LibreChat의 선택형 승인 연결과 Open WebUI의 선택형 Pipe에 같은 �
 
 두 앱의 관리자가 파일 경로를 지정합니다. 채팅 사용자는 제공자 주소나 자격 증명을 입력하지 않습니다. 앱 서버에서 확인할 수 있는 HTTPS 루프백만 목록에 등록할 수 있습니다.
 
+### 중앙 파일에서 추론 강도 바꾸기
+
+로컬 CLI에서 `result_format`이 `json_lines`인 연결의 설정은 운영자가 관리합니다. `model-policy.json`에서 해당 모델의 행에 `"reasoningEffort": "high"`를 추가하세요. 지원 값은 `low`, `medium`, `high`, `xhigh`, `max`, `ultra`입니다. 선택한 모델 카탈로그에 표시된 값만 사용하세요. 필드를 지우고 적용하면 모델 기본값을 사용합니다. HTTPS 연결과 `json` 실행 형식에는 이 필드를 사용하지 않습니다.
+
+아래 명령은 `local-template.json`의 출처·TLS 등 기존 설정을 유지하면서 `office-local` 행의 `providerModel`과 `reasoningEffort`를 새 파일에 적용합니다. `local`은 같은 행에 지정한 `provider` 값입니다. Windows PowerShell에서도 같은 명령을 사용합니다.
+
+```powershell
+node examples/prepare-model-gateway.mjs local-template.json model-policy.json office-local local local-next.json
+```
+
+`local-next.json`은 아직 존재하지 않는 경로에 씁니다. `prompt-airlock check local-next.json`을 통과하면 대상 게이트웨이를 이 설정으로 다시 기동합니다. 대기 중인 승인은 먼저 완료하거나 취소하세요. 강도만 바꾼 경우 두 앱의 모델 목록을 다시 게시할 필요가 없습니다. 이전 설정으로 다시 기동하면 이전 강도로 돌아갑니다.
+
+### 모델 바꾸기
+
+게시된 모델끼리 전환하려면 앱의 모델 메뉴에서 고릅니다. 다른 제공자나 모델로 시작할 때는 새 대화에서 선택하세요. 중앙에서 새 모델을 추가하려면 카탈로그의 정확한 ID를 `providerModel`에 쓰고 새 별칭·로컬 포트로 게이트웨이를 준비한 뒤 목록을 게시합니다. `id`나 표시명만 바꾸면 실제 모델은 그대로입니다.
+
 ## 모델 목록과 갱신
 
 [목록 예시](../examples/model-routes.example.json)를 복사해 운영자가 소유한 `models.json`으로 준비합니다.

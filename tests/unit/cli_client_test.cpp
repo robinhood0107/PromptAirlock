@@ -99,10 +99,11 @@ private:
 };
 
 std::expected<gw::ProviderReply, gw::ProviderError> send_cli(gw::CliOutputFormat format, std::string prompt,
-                                                              std::uint32_t token_limit) {
+                                                            std::uint32_t token_limit,
+                                                            std::optional<gw::CliReasoningEffort> effort = {}) {
     asio::thread_pool work(1);
     asio::io_context io;
-    pv::CliClient client({PA_CLI_TEST_CHILD, format}, "test-model", work.get_executor());
+    pv::CliClient client({PA_CLI_TEST_CHILD, format, effort}, "test-model", work.get_executor());
     auto result = asio::co_spawn(io, client.send(std::move(prompt), token_limit), asio::use_future);
     io.run();
     work.join();
@@ -157,6 +158,20 @@ TEST(CliClient, JsonLinesUsesTheFixedToolFreeProfileAndSelectedEnvironment) {
     EXPECT_EQ(json::parse(result->body)["usage"]["completion_tokens"], 2);
     EXPECT_EQ(result->body.find("SYNTHETIC_REASONING_NOT_RETURNED"), std::string::npos);
     EXPECT_EQ(result->body.find("profile-a-secret"), std::string::npos);
+}
+
+TEST(CliClient, ConfiguredReasoningEffortAddsOnlyTheFixedOverride) {
+    EnvironmentGuard guard;
+    const auto standard = send_cli(gw::CliOutputFormat::JsonLines, "SYNTHETIC_PROMPT", 8);
+    const auto configured = send_cli(gw::CliOutputFormat::JsonLines, "SYNTHETIC_PROMPT", 8,
+                                     gw::CliReasoningEffort::XHigh);
+    ASSERT_TRUE(standard);
+    ASSERT_TRUE(configured);
+    auto args = expected_environment_report(content(*standard))["argv"].get<std::vector<std::string>>();
+    args.insert(args.end() - 1, {"-c", "model_reasoning_effort=\"xhigh\""});
+    const auto observed = expected_environment_report(content(*configured));
+    EXPECT_EQ(observed["argv"], json(args));
+    EXPECT_TRUE(observed["stdin_matches"]);
 }
 
 TEST(CliClient, JsonFormatPreservesEmptyToolAndSettingSourceArguments) {
