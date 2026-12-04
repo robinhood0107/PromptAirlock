@@ -330,19 +330,26 @@ std::expected<ParsedCliAnswer, gateway::ProviderError> parse_json_lines_answer(
     return ParsedCliAnswer{std::move(text.value), *usage};
 }
 
-std::vector<std::string> cli_arguments(gateway::CliOutputFormat format, std::string_view model) {
-    if (format == gateway::CliOutputFormat::Json) {
+std::vector<std::string> cli_arguments(const gateway::CliConfig& config, std::string_view model) {
+    if (config.output_format == gateway::CliOutputFormat::Json) {
         return {"--bare", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
                 "--no-session-persistence", "--print", "--output-format", "json", "--setting-sources", "",
                 "--max-turns", "1", "--model", std::string(model)};
     }
-    return {"exec", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral", "--json",
+    std::vector<std::string> arguments{"exec", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral", "--json",
             "--disable", "shell_tool", "--disable", "unbounded_connection_retries", "--disable", "unified_exec",
             "--disable", "apps", "--disable", "hooks",
             "--disable", "multi_agent", "--disable", "browser_use", "--disable", "computer_use", "--disable",
             "image_generation", "--disable", "in_app_browser", "--disable", "in_app_local_automation", "--disable",
             "skill_search", "--disable", "goals", "-s", "read-only", "-c", "web_search=\"disabled\"",
-            "--model", std::string(model), "--color", "never", "-"};
+            "--model", std::string(model), "--color", "never"};
+    if (config.reasoning_effort) {
+        const auto level = gateway::cli_reasoning_effort_names.at(static_cast<std::size_t>(*config.reasoning_effort));
+        arguments.push_back("-c");
+        arguments.push_back("model_reasoning_effort=\"" + std::string(level) + "\"");
+    }
+    arguments.push_back("-");
+    return arguments;
 }
 
 void wipe(std::string& value) noexcept { core::secure_wipe(std::span<char>{value.data(), value.size()}); }
@@ -357,7 +364,7 @@ Result run_cli(const gateway::CliConfig& config, std::string model, std::string 
     launch.options.working_directory = directory->path;
     launch.options.environment = environment.values;
     launch.options.inherit_environment = false;
-    const auto args = cli_arguments(config.output_format, model);
+    const auto args = cli_arguments(config, model);
     extract::RunLimits limits = cli_limits;
     const auto input = std::as_bytes(std::span(prompt_buffer.value.data(), prompt_buffer.value.size()));
     auto output = extract::run_process(config.executable, args, input, limits, stop, launch.options);

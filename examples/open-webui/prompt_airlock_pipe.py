@@ -237,7 +237,9 @@ class Pipe:
                 async with asyncio.timeout_at(asyncio.get_running_loop().time() + max(0, deadline - time.monotonic())):
                     answer = await __event_call__({"type": "confirmation", "data": {
                         "title": "전송 확인",
-                        "message": "게이트웨이가 보내기 전 확인을 요청했습니다. 수정하려면 취소한 뒤 메시지를 편집하세요.",
+                        "message": "이 요청을 보내려면 승인이 필요합니다. 요청에 포함된 이전 대화도 함께 검사합니다. "
+                                   "편집한 뒤에도 이전 대화에 확인할 내용이 남아 있으면 새 승인이 필요합니다. "
+                                   "수정하려면 취소한 뒤 메시지를 편집하세요.",
                         "session_id": session,
                     }})
             except TimeoutError:
