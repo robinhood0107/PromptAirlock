@@ -51,7 +51,13 @@ node examples/rotate-provider-credential.mjs status rotation.json
 - `status`는 `healthy`, `due`, `expired`, `unknown`을 출력합니다. 신선한 상태만 종료 0이고, 갱신·만료·파일 불일치에는 종료 2를 반환합니다. 발급·보호 저장이 실패하면 종료 1로 알립니다. 보호 저장 뒤 상태 기록만 실패하면 다음 검사에서 불일치를 감지하고 갱신을 다시 시도합니다.
 - Windows 작업 스케줄러에서 게이트웨이와 같은 계정으로 `refresh`를 실행합니다. 시작과 주기 반복을 설정하고 누락된 시작은 가능한 즉시 실행합니다. 중복 인스턴스는 시작하지 않도록 하고 실패에 대한 재시도 간격과 횟수를 지정합니다. [Windows 작업 재시작 설정](https://learn.microsoft.com/en-us/windows/win32/taskschd/taskschedulerschema-restartonfailure-settingstype-element)
 - Linux에서는 같은 계정의 systemd oneshot 서비스에서 `refresh`를 실행하고 시작 시와 정기 간격에 해당 서비스를 실행하는 타이머를 둡니다. 기본 1시간 토큰의 설정을 시작할 때는 1분 점검 간격을 사용할 수 있습니다. 공급자가 더 짧은 수명을 발급한다면 점검 간격을 안전 여유보다 짧게 둡니다. 스케줄러의 실행 실패와 반환 코드를 운영 감시에 연결합니다. [systemd 타이머 설정](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html)
-- 자격 파일마다 한 작업만 교체하도록 설정합니다. `status`가 계속 비정상이거나 제공자가 새 자격도 거절하면 운영자가 발급 권한과 모델 호출 권한을 확인합니다. 게이트웨이는 갱신 전후에도 원래 보호 규칙을 적용하며 승인 본문이나 생성 요청을 자동으로 다시 보내지 않습니다.
+- 자격 파일마다 한 작업만 교체하도록 설정합니다. `status`가 계속 비정상이거나 제공자가 새 자격도 거절하면 운영자가 발급 권한과 모델 호출 권한을 확인합니다. 자격 갱신 작업은 승인 본문을 읽거나 생성 요청을 실행하지 않습니다.
+
+## 제공자 요청 한도
+
+일반 HTTPS 요청에서 제공자가 HTTP 429를 반환하면 게이트웨이가 같은 모델과 검증된 동일 본문으로 최대 두 번 더 시도합니다. 대기는 1초, 2초부터 시작하고 요청마다 최대 0.5초 차이가 납니다. `Retry-After`가 초 단위로 있으면 5초 이내에서 그 대기 시간을 따릅니다. 다음 시도가 원래 기한을 넘거나 대기 값을 해석할 수 없으면 429에 해당하는 `provider_rate_limited`로 마칩니다. 승인한 요청은 모델 전송 1회를 유지하고 연결 결과가 불명확한 요청은 재시도하지 않습니다.
+
+로컬 감사에서 `provider_retry`의 `attempt`, `delay_ms`로 재시도를 보고 `request`의 `provider_attempts`로 해당 요청의 제공자 호출 시도 횟수를 확인합니다. 한도가 계속되면 운영자가 제공자 콘솔의 모델·프로젝트별 한도와 서비스 용량을 확인합니다. [요청·응답 경계](adr/0017-request-response-boundary.md)
 
 ## 직접 API 확인
 

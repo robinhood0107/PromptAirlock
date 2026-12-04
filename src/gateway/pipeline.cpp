@@ -125,6 +125,7 @@ struct Pipeline::Trace {
     std::chrono::steady_clock::time_point deadline;
     std::optional<std::chrono::steady_clock::time_point> provider_started;
     std::optional<std::chrono::steady_clock::time_point> provider_finished;
+    unsigned provider_attempts = 0;
 
     JsonResponse reject(const core::Rejection& rejection) {
         const auto user = rejection.for_user();
@@ -205,6 +206,7 @@ asio::awaitable<JsonResponse> Pipeline::handle(AcceptedRequest request) const {
             fields["sentence_warn"] = trace.sentence;
         }
         if (trace.provider_started && trace.provider_finished) {
+            fields["provider_attempts"] = trace.provider_attempts;
             fields["before_provider_ms"] = std::chrono::duration<double, std::milli>(*trace.provider_started - start).count();
             fields["provider_ms"] = std::chrono::duration<double, std::milli>(*trace.provider_finished - *trace.provider_started).count();
             // 응답 검사·복원·범위 삭제까지다. 이 request 행의 쓰기와 HTTP 반환은 호출자의 왕복에 포함된다.
@@ -253,8 +255,31 @@ asio::awaitable<JsonResponse> Pipeline::run(AcceptedRequest request, Trace& trac
     std::expected<ProviderReply, ProviderError> reply = std::unexpected(ProviderError::Unavailable);
     bool stopped = co_await cancelled();
     if (!stopped) {
+        using namespace std::chrono_literals;
+        const bool may_retry = protocol_ != ProviderProtocol::LocalCliText && trace.sentence.is_null();
         trace.provider_started = std::chrono::steady_clock::now();
-        reply = co_await provider_(std::move(outbound->body), outbound->output_token_limit);
+        auto body = may_retry ? outbound->body : std::move(outbound->body);
+        ++trace.provider_attempts;
+        reply = co_await provider_(std::move(body), outbound->output_token_limit);
+        const auto jitter = std::chrono::milliseconds(std::hash<std::string_view>{}(trace.id) % 501);
+        for (const auto backoff : {1s, 2s}) {
+            if (!may_retry || !reply || reply->status != 429 || co_await cancelled()) break;
+            const auto requested = reply->retry_after.value_or(0s);
+            if (requested > 5s) break;
+            const auto delay = std::max(backoff, requested) + jitter;
+            if (std::chrono::steady_clock::now() + delay >= trace.deadline) break;
+            asio::steady_timer wait(co_await asio::this_coro::executor, delay);
+            const auto [error] = co_await wait.async_wait(asio::as_tuple(asio::use_awaitable));
+            if (error || co_await cancelled() || std::chrono::steady_clock::now() >= trace.deadline) break;
+            // 원래 전송 본문은 감사에 이미 남겼으므로 재시도에는 요청 ID와 횟수만 기록한다.
+            if (audit_ != nullptr && !audit_->append("provider_retry", "info",
+                    {{"request_id", trace.id}, {"attempt", trace.provider_attempts + 1}, {"delay_ms", delay.count()}})) {
+                break;
+            }
+            if (std::chrono::steady_clock::now() >= trace.deadline) break;
+            ++trace.provider_attempts;
+            reply = co_await provider_(outbound->body, outbound->output_token_limit);
+        }
         trace.provider_finished = std::chrono::steady_clock::now();
         stopped = co_await cancelled();
     }

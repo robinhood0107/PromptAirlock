@@ -63,6 +63,7 @@ class GatewayHttp : public ::testing::Test {
 protected:
     virtual bool compatibility() const { return false; }
     virtual prompt_airlock::detect::InstitutionPolicy institution_policy() const { return {}; }
+    virtual std::optional<std::string> first_retry_after() const { return std::nullopt; }
     static void SetUpTestSuite() {
         auto pool = prompt_airlock::ner::NerPool::make(PA_NER_MODEL_DIR);
         ASSERT_TRUE(pool.has_value());
@@ -93,7 +94,9 @@ protected:
         audit_ = std::move(*prompt_airlock::audit::AuditLog::open(audit_dir_, std::chrono::days(365)));
 
         const tcp::endpoint loopback(asio::ip::make_address("127.0.0.1"), 0);
-        pa_test::retry_listen([&] { mock_.emplace(io_, *server_tls_, loopback, pa_mock::MockOptions{"provider-secret", {}}); });
+        pa_mock::MockOptions options{"provider-secret", {}};
+        options.first_retry_after = first_retry_after();
+        pa_test::retry_listen([&] { mock_.emplace(io_, *server_tls_, loopback, options); });
         mock_->start();
         ASSERT_TRUE(prompt_airlock::provider::store_credential(credential_path(), "provider-secret").has_value());
         provider_.emplace(*client_tls_,
@@ -199,6 +202,27 @@ protected:
         return policy;
     }
 };
+
+class GatewayThrottleHttp : public GatewayHttp {
+protected:
+    std::optional<std::string> first_retry_after() const override { return "2"; }
+};
+
+TEST_F(GatewayThrottleHttp, Https429RecoversAndRestoresWithoutSendingRawValues) {
+    const auto start = std::chrono::steady_clock::now();
+    const auto result = post("회신 요청 연락처 " + phone);
+    EXPECT_GE(std::chrono::steady_clock::now() - start, 2s);
+    ASSERT_EQ(result.status, 200u) << result.body.dump();
+    EXPECT_NE(result.body.dump().find(phone), std::string::npos);
+    const auto sent = mock_->received();
+    ASSERT_EQ(sent.size(), 2u);
+    EXPECT_EQ(sent[0], sent[1]);
+    EXPECT_EQ(sent[0].find(phone), std::string::npos);
+    const auto audit = audit_text();
+    EXPECT_NE(audit.find("\"provider_retry\""), std::string::npos);
+    EXPECT_NE(audit.find("\"provider_attempts\":2"), std::string::npos);
+    EXPECT_EQ(audit.find("synthetic capacity limit"), std::string::npos);
+}
 
 TEST_F(GatewayCompatHttp, PreviewAndLocalApprovalKeepEgressProtectedAndConsentSingleUse) {
     const std::string text = institution + " " + person + " 주무관 연락처 " + phone;

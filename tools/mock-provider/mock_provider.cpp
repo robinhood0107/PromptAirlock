@@ -34,12 +34,13 @@ struct MockProvider::State {
     State(asio::io_context& io, asio::ssl::context& tls_context, const tcp::endpoint& endpoint, MockOptions opts)
         : tls(tls_context), acceptor(io, endpoint), options(std::move(opts)) {}
 
-    void record(const std::string& body) {
+    std::size_t record(const std::string& body) {
         std::scoped_lock lock(mutex);
         bodies.push_back(body);
         if (!options.record_file.empty()) {
             std::ofstream(options.record_file, std::ios::app | std::ios::binary) << body << '\n';
         }
+        return bodies.size();
     }
 
     asio::ssl::context& tls;
@@ -112,8 +113,10 @@ asio::awaitable<void> session(std::shared_ptr<MockProvider::State> state, tcp::s
         (options.expected_target.empty() || req.target() == options.expected_target);
     if (!credential_ok || !version_ok || !shape_ok) {
         res = reply(http::status::unauthorized, R"({"error":{"message":"bad key","type":"invalid_request_error"}})");
+    } else if (state->record(req.body()) == 1 && options.first_retry_after) {
+        res = reply(http::status::too_many_requests, R"({"error":{"message":"synthetic capacity limit"}})");
+        res.set(http::field::retry_after, *options.first_retry_after);
     } else {
-        state->record(req.body());
         res = reply(http::status::ok, options.response_body.empty() ? make_answer(req.body()) : options.response_body);
     }
     if (options.body_mode == BodyMode::NoBody) {
