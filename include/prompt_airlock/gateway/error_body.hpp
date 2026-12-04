@@ -32,6 +32,7 @@ enum class EntryError : std::uint8_t {
     DocumentEncrypted,
     DocumentNoText,
     ContextLimit,
+    ProviderInputUnsupported, // 400: 제공자 규격에 맞지 않는 입력
     ProviderAuthentication,  // 502: provider 자격 증명·권한 거절
     ProviderRateLimited,     // 502: provider 사용 한도
     ProviderTimeout,         // 502: provider 응답 시간 초과

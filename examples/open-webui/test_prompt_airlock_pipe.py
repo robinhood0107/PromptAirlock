@@ -65,6 +65,13 @@ class PipeTest(unittest.IsolatedAsyncioTestCase):
         self.event.assert_not_awaited()
         self.assertEqual(self.paths(), [plugin.CHAT] * 3)
 
+    async def test_unsupported_input_has_no_confirmation_or_route_hold(self):
+        self.pipe._post.side_effect = [(400, {"error": {"code": "provider_input_unsupported"}}), COMPLETE]
+        self.assertEqual(await self.run_pipe(), plugin.UNSUPPORTED_INPUT)
+        self.assertEqual(await self.run_pipe(), "합성 답변")
+        self.event.assert_not_awaited()
+        self.assertEqual(self.paths(), [plugin.CHAT] * 2)
+
     async def test_cancel_and_ambiguous_event_never_approve(self):
         self.pipe._post.side_effect = [CONFIRM] * 4
         for answer in (False, None, "true", {"error": "disconnected"}):

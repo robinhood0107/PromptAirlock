@@ -26,6 +26,7 @@ BLOCKED = "보호 정책에 따라 차단됐습니다. 입력을 수정해 주�
 FAILED = "게이트웨이의 처리 결과를 확인하지 못했습니다. 자동으로 다시 보내지 않습니다."
 BUSY = "이 출처에서 다른 요청을 처리 중이거나 앞선 승인 상태를 확인할 수 없습니다."
 TEXT_ONLY = "이 연결은 텍스트 대화만 지원합니다. 첨부 또는 도구가 포함된 요청은 보내지 않았습니다."
+UNSUPPORTED_INPUT = "선택한 모델이 이 메시지 형식이나 옵션을 지원하지 않습니다. 지원하는 텍스트 형식과 옵션으로 수정하세요."
 PROVIDER_DENIALS = {
     "provider_rate_limited": "모델 제공자의 요청 한도에 도달했습니다. 다른 모델을 선택해 새 요청을 보낼 수 있습니다.",
     "provider_auth_error": "모델 제공자가 인증 설정 또는 권한을 거부했습니다. 관리자에게 연결 확인을 요청해 주세요.",
@@ -63,6 +64,8 @@ def classify(status, data, origin):
     error = data.get("error")
     notice = data.get("prompt_airlock")
     code = error.get("code") if isinstance(error, dict) else None
+    if status == 400 and "prompt_airlock" not in data and code == "provider_input_unsupported":
+        return "unsupported_input", UNSUPPORTED_INPUT
     if status == 502 and "prompt_airlock" not in data and isinstance(code, str) and code in PROVIDER_DENIALS:
         return code, PROVIDER_DENIALS[code]
     decision = notice.get("decision") if isinstance(notice, dict) else None
@@ -222,6 +225,8 @@ class Pipe:
         try:
             status, data = await post(CHAT, raw)
             state, value = classify(status, data, config[0])
+            if state == "unsupported_input":
+                return value
             if state != "confirm":
                 return value if state == "complete" or state in PROVIDER_DENIALS else BLOCKED if state == "blocked" else FAILED
             received = time.monotonic()
@@ -249,6 +254,8 @@ class Pipe:
                 return CANCELLED
             status, data = await post(CHAT, raw)
             state, value = classify(status, data, config[0])
+            if state == "unsupported_input":
+                return value
             if state == "complete" or state in PROVIDER_DENIALS:
                 # 명시적 제공자 거절은 게이트웨이가 승인 표지를 소모한 뒤에만 반환한다.
                 self.paused_until.pop(config[0], None)
