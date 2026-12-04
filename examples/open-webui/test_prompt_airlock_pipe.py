@@ -53,6 +53,8 @@ class PipeTest(unittest.IsolatedAsyncioTestCase):
             event = self.event.await_args.args[0]
             self.assertEqual(event["type"], "confirmation")
             self.assertEqual(event["data"]["session_id"], META["session_id"])
+            self.assertIn("이전 대화도 함께 검사", event["data"]["message"])
+            self.assertIn("새 승인이 필요", event["data"]["message"])
             for sensitive in (MARK, "synthetic-source", BODY["messages"][0]["content"]):
                 self.assertNotIn(sensitive, json.dumps(event, ensure_ascii=False))
 
