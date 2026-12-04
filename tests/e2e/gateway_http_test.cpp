@@ -95,12 +95,11 @@ protected:
         const tcp::endpoint loopback(asio::ip::make_address("127.0.0.1"), 0);
         pa_test::retry_listen([&] { mock_.emplace(io_, *server_tls_, loopback, pa_mock::MockOptions{"provider-secret", {}}); });
         mock_->start();
-        const std::filesystem::path credential_file = audit_dir_.string() + ".cred";
-        ASSERT_TRUE(prompt_airlock::provider::store_credential(credential_file, "provider-secret").has_value());
+        ASSERT_TRUE(prompt_airlock::provider::store_credential(credential_path(), "provider-secret").has_value());
         provider_.emplace(*client_tls_,
                           prompt_airlock::provider::Endpoint{"127.0.0.1", mock_->local_endpoint().port(),
                                                              "/v1/chat/completions"},
-                          credential_file);
+                          credential_path());
         pipeline_.emplace(
             *detectors_,
             [this]() -> std::expected<gw::PseudonymScope, core::VaultError> {
@@ -126,7 +125,10 @@ protected:
         thread_.join();  // 남은 연결이 끝나 io.run 이 스스로 돌아온다
         audit_.reset();
         std::filesystem::remove_all(audit_dir_);
+        std::filesystem::remove(credential_path());
     }
+
+    std::filesystem::path credential_path() const { return audit_dir_.string() + ".cred"; }
 
     // 감사 폴더의 모든 줄
     std::string audit_text() const {
@@ -247,6 +249,30 @@ TEST_F(GatewayCompatHttp, PreviewAndLocalApprovalKeepEgressProtectedAndConsentSi
 
 std::string code_of(const Reply& reply) { return reply.body["error"]["code"].get<std::string>(); }
 std::string_view reason(core::ReasonCode code) { return core::reason_code_name(code); }
+
+TEST_F(GatewayHttp, DirectApiUsesRotatedCredentialWithoutRestart) {
+    namespace pv = prompt_airlock::provider;
+    ASSERT_TRUE(pv::store_credential(credential_path(), "retired-fixture-token"));
+    const auto rejected = post("시설 점검 안내를 작성해 주세요.");
+    EXPECT_EQ(rejected.status, 502u);
+    EXPECT_EQ(code_of(rejected), "provider_auth_error");
+    EXPECT_EQ(mock_->connections(), 1u);
+    EXPECT_TRUE(mock_->received().empty());
+
+    ASSERT_TRUE(pv::store_credential(credential_path(), "provider-secret"));
+    const auto recovered = post("합성 회신 주소는 " + email + "입니다.");
+    ASSERT_EQ(recovered.status, 200u);
+    EXPECT_NE(recovered.body.dump().find(email), std::string::npos);
+    ASSERT_EQ(mock_->received().size(), 1u);
+    EXPECT_EQ(mock_->received().front().find(email), std::string::npos);
+    EXPECT_EQ(mock_->connections(), 2u);
+
+    ASSERT_TRUE(std::filesystem::remove(credential_path()));
+    const auto missing = post("시설 점검 안내를 작성해 주세요.");
+    EXPECT_EQ(missing.status, 502u);
+    EXPECT_EQ(code_of(missing), "provider_unavailable");
+    EXPECT_EQ(mock_->connections(), 2u);
+}
 
 TEST_F(GatewayHttp, Scenario1SensitiveGradeIsRejectedBeforeAnyWork) {
     const auto reply = post("회의 안건 정리", "S");
