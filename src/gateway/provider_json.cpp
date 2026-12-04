@@ -1,10 +1,39 @@
 #include "prompt_airlock/gateway/provider_json.hpp"
 
+#include <algorithm>
+#include <variant>
+
 #include <nlohmann/json.hpp>
 
 #include "role_name.hpp"
 
 namespace prompt_airlock::gateway {
+namespace {
+
+bool supports_local_cli_params(const core::RequestParams& params) {
+    return !params.temperature() && !params.top_p() && params.response_format() != core::ResponseFormat::JsonObject;
+}
+
+bool local_cli_role(core::MessageRole role) {
+    return role == core::MessageRole::User || role == core::MessageRole::Model;
+}
+
+}  // namespace
+
+bool supports_local_cli_input(const core::PromptDocument& document, const core::RequestParams& params) {
+    const auto segments = document.segments();
+    if (!supports_local_cli_params(params) || segments.empty() || segments.size() != document.message_count()) {
+        return false;
+    }
+    const auto last = segments.back().source();
+    const auto* last_message = std::get_if<core::MessageSource>(&last);
+    return last_message && last_message->role == core::MessageRole::User &&
+           std::ranges::all_of(segments, [](const core::Segment& segment) {
+               const auto source = segment.source();
+               const auto* message = std::get_if<core::MessageSource>(&source);
+               return message && message->part == 0 && local_cli_role(message->role) && !segment.text().empty();
+           });
+}
 
 std::string provider_request_body(const core::ProviderRequest& request, std::string_view model_alias) {
     using json = nlohmann::json;
@@ -57,16 +86,22 @@ std::expected<std::string, ProviderRequestError> provider_request_body(const cor
 
     const auto& params = request.params();
     if (protocol == ProviderProtocol::LocalCliText) {
-        if (params.temperature() || params.top_p() || !request.stop().empty() ||
-            (params.response_format() && *params.response_format() == core::ResponseFormat::JsonObject) ||
-            request.messages().size() != 1) {
+        const auto messages = request.messages();
+        if (!supports_local_cli_params(params) || !request.stop().empty() || messages.empty() ||
+            messages.back().role != core::MessageRole::User || !std::ranges::all_of(messages, [](const auto& message) {
+                return local_cli_role(message.role) && message.parts.size() == 1 && !message.parts.front().empty();
+            })) {
             return std::unexpected(ProviderRequestError::Unsupported);
         }
-        const auto& message = request.messages().front();
-        if (message.role != core::MessageRole::User || message.parts.size() != 1 || message.parts.front().empty()) {
-            return std::unexpected(ProviderRequestError::Unsupported);
+        if (messages.size() == 1) {
+            return std::string(messages.front().parts.front().view());
         }
-        return std::string(message.parts.front().view());
+        json history = json::array();
+        for (const auto& message : messages) {
+            history.push_back({{"role", detail::role_name(message.role)}, {"content", message.parts.front().view()}});
+        }
+        return "Use this JSON conversation history as context and answer only its final user message. "
+               "Preserve protected markers exactly.\n" + history.dump();
     }
 
     json messages = json::array();

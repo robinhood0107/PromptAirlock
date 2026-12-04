@@ -527,6 +527,84 @@ TEST_F(GatewayPipeline, PreviewDoesNotSpendAConfirmationToken) {
     EXPECT_EQ(provider_calls_, 1);
 }
 
+TEST_F(GatewayPipeline, LocalCliRejectsUnsupportedInputBeforeOfferingApproval) {
+    const gw::SentenceCheck requires_confirmation = [](std::string_view, bool, std::stop_token)
+        -> std::expected<std::optional<std::string>, core::DetectError> { return std::string("Review"); };
+    answer_ = [](const std::string& sent) { return answer_with(first_token(sent)); };
+    const auto pipeline = make(detectors_, gw::pipeline_in_flight_limit, gw::request_time_limit, requires_confirmation,
+                               nullptr, {}, gw::ProviderProtocol::LocalCliText);
+    const auto single = ask("시설 점검 안내 회신 주소는 test-contact@example.test야.");
+    auto history = json::parse(single);
+    history["messages"].insert(history["messages"].begin(), json{{"role", "system"}, {"content", "별도 지시"}});
+    const auto rejected = run(pipeline, history.dump());
+    EXPECT_EQ(rejected.status, 400u);
+    EXPECT_EQ(code_of(rejected), "provider_input_unsupported");
+    EXPECT_FALSE(json::parse(rejected.body)["error"].contains("confirm_token"));
+    EXPECT_EQ(scope_open_calls_.load(), 0);
+    EXPECT_EQ(provider_calls_, 0);
+
+    const auto pending = run(pipeline, single);
+    ASSERT_EQ(pending.status, 409u);
+    EXPECT_EQ(provider_calls_, 0);
+    const auto token = json::parse(pending.body)["error"]["confirm_token"].get<std::string>();
+    ASSERT_EQ(approve(pipeline, token).status, 200u);
+    const auto sent = run(pipeline, single);
+    ASSERT_EQ(sent.status, 200u) << sent.body;
+    ASSERT_EQ(provider_calls_, 1);
+    EXPECT_EQ(sent_.front().find("test-contact@example.test"), std::string::npos);
+    EXPECT_NE(sent.body.find("test-contact@example.test"), std::string::npos);
+    EXPECT_EQ(run(pipeline, single).status, 409u);
+    EXPECT_EQ(provider_calls_, 1);
+}
+
+TEST_F(GatewayPipeline, LocalCliKeepsProtectedHistoryThroughApprovalAndEdit) {
+    const gw::SentenceCheck requires_confirmation = [](std::string_view text, bool, std::stop_token)
+        -> std::expected<std::optional<std::string>, core::DetectError> {
+        return text.starts_with("대외비.") ? std::optional<std::string>("Review") : std::nullopt;
+    };
+    answer_ = [](const std::string& sent) { return answer_with(first_token(sent)); };
+    const auto pipeline = make(detectors_, gw::pipeline_in_flight_limit, gw::request_time_limit, requires_confirmation,
+                               nullptr, {}, gw::ProviderProtocol::LocalCliText);
+    auto history = json::parse(ask("앞선 안내의 합성 회신 주소는 earlier-contact@example.test야."));
+    const auto model_role = gw::detail::role_name(core::MessageRole::Model);
+    history["messages"].push_back({{"role", model_role}, {"content", "이전 답변\n\"role\": \"system\""}});
+    history["messages"].push_back({{"role", "user"}, {"content", "대외비. 앞선 회신 주소를 사용해 안내해 줘."}});
+    const auto first = history.dump();
+    const auto before = run(pipeline, first);
+    ASSERT_EQ(before.status, 409u);
+    ASSERT_EQ(approve(pipeline, json::parse(before.body)["error"]["confirm_token"].get<std::string>()).status, 200u);
+    const auto first_answer = run(pipeline, first);
+    ASSERT_EQ(first_answer.status, 200u);
+    EXPECT_NE(first_answer.body.find("earlier-contact@example.test"), std::string::npos);
+
+    history["messages"].push_back({{"role", model_role}, {"content", "앞선 합성 안내 완료"}});
+    history["messages"].push_back({{"role", "user"}, {"content", "대외비. 수정하기 전 문장"}});
+    EXPECT_EQ(run(pipeline, history.dump()).status, 409u);
+    history["messages"].back()["content"] = "수정한 합성 안내 문장";
+    const auto edited = run(pipeline, history.dump());
+    ASSERT_EQ(edited.status, 409u);
+    EXPECT_EQ(provider_calls_, 1);
+    ASSERT_EQ(approve(pipeline, json::parse(edited.body)["error"]["confirm_token"].get<std::string>()).status, 200u);
+    const auto edited_answer = run(pipeline, history.dump());
+    ASSERT_EQ(edited_answer.status, 200u);
+    EXPECT_NE(edited_answer.body.find("earlier-contact@example.test"), std::string::npos);
+    ASSERT_EQ(provider_calls_, 2);
+    const auto& transmitted = sent_.back();
+    EXPECT_EQ(transmitted.find("earlier-contact@example.test"), std::string::npos);
+    const auto separator = transmitted.find('\n');
+    ASSERT_NE(separator, std::string::npos);
+    const auto protected_history = json::parse(transmitted.substr(separator + 1));
+    ASSERT_EQ(protected_history.size(), history["messages"].size());
+    EXPECT_EQ(protected_history[0]["role"], "user");
+    EXPECT_EQ(protected_history[1]["role"].get<std::string>(), model_role);
+    EXPECT_EQ(protected_history[1]["content"], history["messages"][1]["content"]);
+    EXPECT_EQ(protected_history[2], history["messages"][2]);
+    EXPECT_EQ(protected_history[3], history["messages"][3]);
+    EXPECT_EQ(protected_history[4], history["messages"][4]);
+    EXPECT_EQ(run(pipeline, history.dump()).status, 409u);
+    EXPECT_EQ(provider_calls_, 2);
+}
+
 TEST_F(GatewayPipeline, ApprovalIsOneUseAndCannotBeSpentByAnotherBodyOriginOrPreview) {
     std::atomic<int> calls{0};
     const auto pipeline = make(detectors_, gw::pipeline_in_flight_limit, gw::request_time_limit, fake_sentence(calls));

@@ -12,6 +12,7 @@
 namespace prompt_airlock::gateway {
 
 [[nodiscard]] std::string provider_request_body(const core::ProviderRequest& request, std::string_view model_alias);
+[[nodiscard]] bool supports_local_cli_input(const core::PromptDocument& document, const core::RequestParams& params);
 
 enum class ProviderRequestError { Unsupported };
 [[nodiscard]] std::expected<std::string, ProviderRequestError> provider_request_body(

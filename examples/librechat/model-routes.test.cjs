@@ -22,7 +22,7 @@ const picker = 'https://prompt-airlock-approval.invalid/v1/chat/completions';
 const raw = '{ "model": "prompt-airlock", "messages": [{"role":"user","content":"합성 내용"}] }';
 const token = 'a'.repeat(32);
 
-function turn(t, replay) {
+function turn(t, replay, first) {
   const calls = [];
   const routes = new Map([['local', origin], ['cloud', selected]]);
   const abortController = new AbortController();
@@ -32,7 +32,7 @@ function turn(t, replay) {
     emitter: { on: () => {}, listenerCount: () => 1 } };
   const complete = { choices: [{ message: { content: '합성 응답' } }] };
   const responses = [
-    { status: 200, data: { prompt_airlock: {
+    first ?? { status: 200, data: { prompt_airlock: {
       decision: 'confirmation_required', approval_url: selected + '/console/confirm?token=' + token,
     } } },
     { status: 200, data: { approved: true } },
@@ -49,18 +49,19 @@ function turn(t, replay) {
       return reply ?? { status: 200, data: complete, raw: JSON.stringify(complete) };
     },
     findSession: async () => ({ _id: 'session' }), getJob: async () => job, now: () => 310_000 });
-  const begin = (model) => adapter.transport({ req, owner: 'session', conversationId: 'chat', streamId: 'stream',
-    createdAt: 2, model, signal: abortController.signal })(picker, { method: 'POST', body: raw });
+  const begin = (model, body = raw, turnId = 'turn') => adapter.transport({
+    req: { ...req, body: { clientRequestId: turnId } }, owner: 'session', conversationId: 'chat', streamId: 'stream',
+    createdAt: 2, model, signal: abortController.signal })(picker, { method: 'POST', body });
   const response = begin('cloud');
-  const act = async (method, id) => {
-    const input = { conversationId: 'chat', turnId: 'turn', id, action: 'approve' };
+  const act = async (method, id, turnId = 'turn') => {
+    const input = { conversationId: 'chat', turnId, id, action: 'approve' };
     const result = { status: 200 };
     const res = { set: () => {}, status: (value) => { result.status = value; return res; },
       end: () => {}, json: (value) => { result.value = value; } };
     await adapter.action({ ...req, method, body: input, query: input }, res);
     return result;
   };
-  return { calls, routes, response, act, begin, complete };
+  return { calls, routes, response, act, begin, complete, appendReplies: (...next) => responses.push(...next) };
 }
 
 test('승인과 원본 재전송은 선택한 게이트웨이에서만 실행된다', async (t) => {
@@ -72,6 +73,27 @@ test('승인과 원본 재전송은 선택한 게이트웨이에서만 실행된
   assert.deepEqual(await (await run.response).json(), run.complete);
   assert.deepEqual(run.calls, [[selected, '/v1/chat/completions', raw],
     [selected, '/v1/confirmations/approve', JSON.stringify({ token })], [selected, '/v1/chat/completions', raw]]);
+});
+
+test('같은 대화의 다음 수정 요청에는 새 확인만 사용할 수 있다', async (t) => {
+  const run = turn(t);
+  await new Promise(setImmediate);
+  const first = (await run.act('GET')).value.id;
+  assert.equal((await run.act('POST', first)).status, 204);
+  await run.response;
+
+  const edited = raw.replace('합성 내용', '이전 문맥과 수정 내용');
+  run.appendReplies({ status: 409, data: { error: { code: 'confirmation_required', confirm_token: token } } },
+    { status: 200, data: { approved: true } });
+  const reply = run.begin('cloud', edited, 'edited');
+  await new Promise(setImmediate);
+  const next = (await run.act('GET', undefined, 'edited')).value.id;
+  assert.notEqual(next, first);
+  assert.equal((await run.act('POST', first, 'edited')).status, 404);
+  assert.equal((await run.act('POST', next, 'edited')).status, 204);
+  assert.deepEqual(await (await reply).json(), run.complete);
+  assert.deepEqual(run.calls.slice(3), [[selected, '/v1/chat/completions', edited],
+    [selected, '/v1/confirmations/approve', JSON.stringify({ token })], [selected, '/v1/chat/completions', edited]]);
 });
 
 test('승인 대기 중 모델 주소가 바뀌면 요청을 새 주소로 보내지 않는다', async (t) => {
@@ -103,10 +125,23 @@ test('재전송 결과가 불분명하면 그 게이트웨이만 보류한다', 
   await new Promise(setImmediate);
   await run.act('POST', (await run.act('GET')).value.id);
   assert.match((await (await run.response).json()).choices[0].message.content, /verified/);
-  assert.match((await (await run.begin('cloud')).json()).choices[0].message.content, /unavailable/);
+  assert.match((await (await run.begin('cloud')).json()).choices[0].message.content, /5 minutes/);
   assert.equal(run.calls.length, 3);
   assert.deepEqual(await (await run.begin('local')).json(), run.complete);
   assert.deepEqual(run.calls.at(-1), [origin, '/v1/chat/completions', raw]);
+});
+
+test('지원하지 않는 대화 형식은 승인 없이 안내하고 다음 요청을 받는다', async (t) => {
+  const run = turn(t, undefined, { status: 400, data: {
+    error: { code: 'provider_input_unsupported', message: '내부 진단' },
+  } });
+  const text = (await (await run.response).json()).choices[0].message.content;
+  assert.match(text, /does not support this input format/);
+  assert.doesNotMatch(text, /내부 진단/);
+  assert.equal((await run.act('GET')).status, 404);
+  assert.equal(run.calls.length, 1);
+  await run.begin('cloud');
+  assert.equal(run.calls.length, 2);
 });
 
 test('중복 주소와 로컬 범위 밖 주소는 구성을 거부한다', (t) => {

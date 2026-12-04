@@ -404,6 +404,9 @@ std::expected<Pipeline::Outbound, JsonResponse> Pipeline::prepare(AcceptedReques
     if (!checked) {
         return std::unexpected(trace.reject(checked.error()));
     }
+    if (protocol_ == ProviderProtocol::LocalCliText && !supports_local_cli_input(checked->document(), checked->params())) {
+        return std::unexpected(trace.fail(EntryError::ProviderInputUnsupported));
+    }
     if (auto stopped = confirm_sentences(*checked, detected->entities, request.confirm, body_sha256,
                                          request.origin != nullptr ? request.origin->name : std::string_view{},
                                          request.purpose, trace, stop)) {

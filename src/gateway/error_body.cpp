@@ -66,6 +66,9 @@ Shape entry_shape(EntryError error) {
             return {422, "invalid_request_error", "document_no_text", "The document has no readable text."};
         case EntryError::ContextLimit:
             return {400, "invalid_request_error", "model_context_exceeded", "The request exceeds the model context."};
+        case EntryError::ProviderInputUnsupported:
+            return {400, "invalid_request_error", "provider_input_unsupported",
+                    "The selected model does not support this input format."};
         case EntryError::ProviderAuthentication:
             return {502, "api_error", "provider_auth_error",
                     "The upstream model rejected the configured credentials or permissions."};
