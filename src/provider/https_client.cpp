@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <charconv>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -503,6 +504,15 @@ asio::awaitable<Result> HttpsClient::send(std::string body, ClientTimings* timin
         co_return std::unexpected(gateway::ProviderError::BadResponse);
     }
     gateway::ProviderReply reply{res.result_int(), std::move(res.body())};
+    if (reply.status == 429 && res.count(http::field::retry_after) > 0) {
+        const auto value = res[http::field::retry_after];
+        const auto end = value.data() + value.size();
+        std::chrono::seconds::rep seconds = 0;
+        const auto parsed = std::from_chars(value.data(), end, seconds);
+        reply.retry_after = res.count(http::field::retry_after) == 1 && !value.empty() && parsed.ec == std::errc{} &&
+                            parsed.ptr == end && value.front() != '-'
+            ? std::chrono::seconds{seconds} : std::chrono::seconds::max();
+    }
     (void)co_await stream.async_shutdown(use_tuple);  // 응답은 이미 받았으므로 닫기 실패는 무시한다
     timer.mark(ClientPhase::Shutdown);
     co_return reply;

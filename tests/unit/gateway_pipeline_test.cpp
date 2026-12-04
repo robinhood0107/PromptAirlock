@@ -170,7 +170,8 @@ protected:
                 if (provider_fails_) {
                     co_return std::unexpected(gw::ProviderError::Timeout);
                 }
-                co_return gw::ProviderReply{provider_status_, answer_ ? answer_(sent_.back()) : pa_mock::make_answer(sent_.back())};
+                co_return gw::ProviderReply{provider_status_for_call_ ? provider_status_for_call_(provider_calls_) : provider_status_,
+                    answer_ ? answer_(sent_.back()) : pa_mock::make_answer(sent_.back()), provider_retry_after_};
             },
             *core::OutputTokenCap::make(512), "demo-alias", work_.get_executor(), audit, in_flight_limit, time_limit,
             std::move(sentence), std::move(extractor), protocol);
@@ -229,6 +230,8 @@ protected:
     bool provider_fails_ = false;
     bool provider_unavailable_ = false;
     unsigned provider_status_ = 200;
+    std::function<unsigned(int)> provider_status_for_call_;
+    std::optional<std::chrono::seconds> provider_retry_after_;
     bool provider_hangs_ = false;
     std::atomic<int> live_scopes_{0};
     std::atomic<int> scope_open_calls_{0};
@@ -878,6 +881,7 @@ TEST_F(GatewayPipeline, ProviderErrorsUseFixedCodesAndKeepDetailsOutOfAudit) {
                           {504, "provider_timeout"}, {503, "provider_unavailable"},
                           {500, "provider_error"}, {400, "provider_error"}};
     int calls = 0;
+    provider_retry_after_ = std::chrono::seconds(60);
     std::vector<std::string> expected_audit_codes;
     for (const auto& test_case : cases) {
         provider_status_ = test_case.provider_status;
@@ -928,6 +932,59 @@ TEST_F(GatewayPipeline, ProviderErrorsUseFixedCodesAndKeepDetailsOutOfAudit) {
     EXPECT_EQ(request_records, calls);
     EXPECT_EQ(provider_calls_, calls);
     std::filesystem::remove_all(dir);
+}
+
+TEST_F(GatewayPipeline, RecoversFrom429WithSameProtectedBodyAndScope) {
+    provider_status_for_call_ = [](int call) { return call == 1 ? 429u : 200u; };
+    provider_retry_after_ = std::chrono::seconds(2);
+    answer_ = [](const std::string& sent) { return answer_with(first_token(sent)); };
+    const auto pipeline = make(detectors_);
+    const auto start = std::chrono::steady_clock::now();
+    const auto reply = run(pipeline, ask("담당자 연락처 010-2345-6789"));
+    EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
+    ASSERT_EQ(reply.status, 200u) << reply.body;
+    ASSERT_EQ(sent_.size(), 2u);
+    EXPECT_EQ(sent_[0], sent_[1]);
+    EXPECT_EQ(sent_[0].find("010-2345-6789"), std::string::npos);
+    EXPECT_NE(reply.body.find("010-2345-6789"), std::string::npos);
+    EXPECT_EQ(scope_open_calls_, 1);
+    EXPECT_EQ(live_scopes_, 0);
+}
+
+TEST_F(GatewayPipeline, StopsAfterTwo429Retries) {
+    provider_status_ = 429;
+    const auto pipeline = make(detectors_);
+    const auto reply = run(pipeline, ask("회의 안건 정리"));
+    EXPECT_EQ(code_of(reply), "provider_rate_limited");
+    ASSERT_EQ(sent_.size(), 3u);
+    EXPECT_EQ(sent_[0], sent_[1]);
+    EXPECT_EQ(sent_[0], sent_[2]);
+    EXPECT_EQ(live_scopes_, 0);
+}
+
+TEST_F(GatewayPipeline, Stops429RetryWhenRequestBudgetIsTooShort) {
+    provider_status_ = 429;
+    const auto pipeline = make(detectors_, gw::pipeline_in_flight_limit, std::chrono::milliseconds(400));
+    EXPECT_EQ(code_of(run(pipeline, ask("회의 안건 정리"))), "provider_rate_limited");
+    EXPECT_EQ(provider_calls_, 1);
+    EXPECT_EQ(live_scopes_, 0);
+}
+
+TEST_F(GatewayPipeline, ApprovedRequestKeepsSingleAttemptOn429) {
+    provider_status_ = 429;
+    std::atomic<int> detections{0};
+    const auto pipeline = make(detectors_, gw::pipeline_in_flight_limit, gw::request_time_limit, fake_sentence(detections));
+    const auto body = ask("동료가 정신과 진료를 받는다고 합니다.");
+    const auto pending = run(pipeline, body);
+    ASSERT_EQ(pending.status, 409u) << pending.body;
+    EXPECT_EQ(provider_calls_, 0);
+    const auto mark = json::parse(pending.body)["error"]["confirm_token"].get<std::string>();
+    ASSERT_EQ(approve(pipeline, mark).status, 200u);
+    EXPECT_EQ(provider_calls_, 0);
+    EXPECT_EQ(code_of(run(pipeline, body)), "provider_rate_limited");
+    EXPECT_EQ(provider_calls_, 1);
+    EXPECT_EQ(run(pipeline, body).status, 409u);
+    EXPECT_EQ(provider_calls_, 1);
 }
 
 TEST_F(GatewayPipeline, RejectsOverLimitRightAwayWithoutProvider) {
@@ -1008,6 +1065,27 @@ TEST_F(GatewayPipeline, CallerCancelDuringProviderEndsAsCancelled) {
     EXPECT_EQ(code_of(cancelled), "cancelled");
     EXPECT_EQ(provider_calls_, 1);
     EXPECT_EQ(live_scopes_.load(), 0);
+}
+
+TEST_F(GatewayPipeline, CancelDuring429BackoffStopsBeforeResending) {
+    provider_status_ = 429;
+    const auto pipeline = make(detectors_);
+    asio::io_context io;
+    asio::cancellation_signal client_gone;
+    asio::steady_timer cancel(io);
+    during_first_provider_call_ = [&]() -> asio::awaitable<void> {
+        cancel.expires_after(std::chrono::milliseconds(20));
+        cancel.async_wait([&](auto ec) { if (!ec) client_gone.emit(asio::cancellation_type::terminal); });
+        co_return;
+    };
+    auto reply = asio::co_spawn(
+        io, pipeline.handle(gw::AcceptedRequest{nullptr, *core::resolve_grade(core::GradePolicy::OOnly, {}),
+                                               ask("연락처 010-2345-6789")}),
+        asio::bind_cancellation_slot(client_gone.slot(), asio::use_future));
+    io.run();
+    EXPECT_EQ(code_of(reply.get()), "cancelled");
+    EXPECT_EQ(provider_calls_, 1);
+    EXPECT_EQ(live_scopes_, 0);
 }
 
 TEST_F(GatewayPipeline, ResponseChecksRejectUnsafeAnswers) {

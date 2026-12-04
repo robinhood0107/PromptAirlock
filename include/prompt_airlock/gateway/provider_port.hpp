@@ -3,9 +3,11 @@
 
 #include <boost/asio/awaitable.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace prompt_airlock::gateway {
@@ -17,6 +19,8 @@ enum class CliOutputFormat : std::uint8_t { Json, JsonLines };
 struct ProviderReply {
     unsigned status;
     std::string body;
+    // 429의 대기 지시만 전달한다. 해석할 수 없는 지시는 무한대로 취급한다.
+    std::optional<std::chrono::seconds> retry_after = std::nullopt;
 };
 
 enum class ProviderError : std::uint8_t { Unavailable, Timeout, BadResponse };

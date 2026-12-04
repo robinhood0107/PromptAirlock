@@ -11,6 +11,7 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,7 @@ struct MockOptions {
     bool require_json_content_type = false;
     bool require_connection_close = false;
     std::string response_body;
+    std::optional<std::string> first_retry_after;
 };
 
 class MockProvider {
