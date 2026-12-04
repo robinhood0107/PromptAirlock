@@ -36,7 +36,7 @@ jobs:
       - name: Verify documents and package versions
         run: node .github/scripts/check-repo-contracts.mjs
       - name: Test approval and repository contracts
-        run: node --test .github/scripts/check-repo-contracts.test.mjs examples/approval-contract.test.mjs examples/publish-model-routes.test.mjs examples/prepare-model-gateway.test.mjs examples/librechat/model-routes.test.cjs
+        run: node --test .github/scripts/check-repo-contracts.test.mjs examples/approval-contract.test.mjs examples/publish-model-routes.test.mjs examples/prepare-model-gateway.test.mjs examples/rotate-provider-credential.test.mjs examples/librechat/model-routes.test.cjs
       - name: Test the Open WebUI adapter
         run: python -B -m unittest discover -s examples/open-webui -q
 

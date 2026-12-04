@@ -2,6 +2,8 @@
 
 이 경로는 검증된 네이티브 빌드에서 Gateway, 문서 추출 자식 프로세스, Rust Vault, NER 파일과 vcpkg 저작권 고지를 복사합니다. 시작할 때 설치 묶음의 manifest와 `bin/`, `libexec/`, `share/` 배치를 확인해 실행 파일 옆의 고정 자원 경로를 사용합니다. manifest가 없는 개발 트리에서는 기존 CMake 경로를 사용합니다.
 
+단기 제공자 자격을 쓰는 경우 설치 PC의 운영 계정에 갱신 작업을 연결합니다. Windows와 Linux의 경로 설정, 만료 감시, 직접 API 확인은 [제공자 자격 운영](../../docs/provider-credential-operations.md)을 따릅니다.
+
 ## Windows
 
 저장소 루트에서 `tools/win-dev.cmd cmake --workflow --preset win-debug`를 실행한 뒤, 비어 있는 새 목적지에 묶음을 만듭니다.

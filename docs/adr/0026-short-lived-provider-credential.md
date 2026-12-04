@@ -19,12 +19,7 @@
 - `protect-credential` 의 입력 `-` 는 표준 입력이다. 갱신 작업이 평문 자격 증명을 디스크에 쓰지 않게 하려는 것이다.
 - 고정 API 키도 같은 방식이다. 파일을 바꿔 끼우면 재기동 없이 바뀐다.
 
-갱신 작업 예(Vertex, access token 수명 1시간)
-
-```
-# 30분마다, 게이트웨이와 같은 계정으로
-gcloud auth print-access-token | prompt-airlock protect-credential - <설정의 credential_file>
-```
+운영에서는 발급자가 알려 준 만료 시각을 사용해 미리 갱신한다. 게이트웨이 밖의 Windows/Linux 예약 작업은 같은 계정에서 보호 저장을 호출하고, 현재 파일과 상태 기록의 일치 및 만료를 점검한다. 기동 성공만으로 갱신 작업이 동작한다고 판단하지 않는다. [갱신·감시와 직접 API 운영 절차](../provider-credential-operations.md)
 
 ## 근거
 
