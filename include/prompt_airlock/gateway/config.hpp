@@ -48,6 +48,7 @@ struct ProviderConfig {
     std::string api_version_header_name;
     std::string api_version_header_value;
     CliConfig cli;
+    unsigned rate_limit_retries = default_rate_limit_retries;
 };
 
 // 허용 출처(ADR 0013, 0020). token 원문은 두지 않고 SHA-256 만 둔다.

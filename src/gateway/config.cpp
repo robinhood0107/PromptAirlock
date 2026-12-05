@@ -240,7 +240,8 @@ Result parse_provider(const json& root, const std::filesystem::path& base, Provi
     }
     const json& o = **node;
     if (auto r = only_keys(o, {"url", "credential_file", "trust_file", "model", "credential_rotation_origin", "protocol",
-                               "credential_mode", "api_version_header_name", "api_version_header_value", "cli"}, at);
+                               "credential_mode", "api_version_header_name", "api_version_header_value", "cli",
+                               "rate_limit_retries"}, at);
         !r) {
         return r;
     }
@@ -266,6 +267,7 @@ Result parse_provider(const json& root, const std::filesystem::path& base, Provi
         }
     }
     if (out.protocol == ProviderProtocol::LocalCliText) {
+        if (o.contains("rate_limit_retries")) return fail(ConfigProblem::InvalidValue, "provider.rate_limit_retries");
         if (o.contains("url") || o.contains("credential_file") || o.contains("trust_file") ||
             o.contains("credential_rotation_origin") || o.contains("credential_mode") ||
             o.contains("api_version_header_name") || o.contains("api_version_header_value")) {
@@ -274,6 +276,13 @@ Result parse_provider(const json& root, const std::filesystem::path& base, Provi
         return parse_cli_config(o, at, out.cli);
     }
     if (o.contains("cli")) return fail(ConfigProblem::InvalidValue, "provider.cli");
+    if (o.contains("rate_limit_retries")) {
+        auto value = member(o, "rate_limit_retries", at, json::value_t::number_unsigned);
+        if (!value) return std::unexpected(value.error());
+        const auto retries = (*value)->get<std::uint64_t>();
+        if (retries > max_rate_limit_retries) return fail(ConfigProblem::InvalidValue, "provider.rate_limit_retries");
+        out.rate_limit_retries = static_cast<unsigned>(retries);
+    }
 
     auto url = text(o, "url", at);
     auto credential = text(o, "credential_file", at);
