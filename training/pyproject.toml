@@ -1,0 +1,43 @@
+[project]
+name = "prompt-airlock-training"
+version = "0.1.0"
+requires-python = "==3.12.10"
+dependencies = [
+    "numpy==2.5.1",
+    "onnxruntime==1.30.0",
+    "tokenizers==0.22.2",
+    "transformers==5.3.0",
+    "safetensors==0.7.0",
+    "onnx==1.19.1",
+]
+
+[project.optional-dependencies]
+cpu = ["torch==2.10.0"]
+cu128 = ["torch==2.10.0"]
+
+[tool.uv]
+package = false
+required-version = "==0.11.3"
+environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+conflicts = [[{ extra = "cpu" }, { extra = "cu128" }]]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu128", extra = "cu128" },
+]
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
