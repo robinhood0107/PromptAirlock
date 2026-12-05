@@ -149,7 +149,8 @@ struct Pipeline::Trace {
 Pipeline::Pipeline(const detect::Detectors& detectors, ScopeOpener open_scope, ProviderCall provider,
                    core::OutputTokenCap output_cap, std::string model_alias, asio::any_io_executor work,
                    audit::AuditLog* audit, std::size_t in_flight_limit, std::chrono::milliseconds time_limit,
-                   SentenceCheck sentence, std::filesystem::path extractor, ProviderProtocol protocol)
+                   SentenceCheck sentence, std::filesystem::path extractor, ProviderProtocol protocol,
+                   unsigned rate_limit_retries)
     : detectors_(detectors),
       open_scope_(std::move(open_scope)),
       provider_(std::move(provider)),
@@ -159,7 +160,8 @@ Pipeline::Pipeline(const detect::Detectors& detectors, ScopeOpener open_scope, P
       audit_(audit),
       in_flight_limit_(in_flight_limit),
       time_limit_(time_limit),
-      sentence_(std::move(sentence)), extractor_(std::move(extractor)), protocol_(protocol) {}
+      sentence_(std::move(sentence)), extractor_(std::move(extractor)), protocol_(protocol),
+      rate_limit_retries_(std::min(rate_limit_retries, max_rate_limit_retries)) {}
 
 asio::awaitable<JsonResponse> Pipeline::handle(AcceptedRequest request) const {
     const auto start = std::chrono::steady_clock::now();
@@ -256,16 +258,18 @@ asio::awaitable<JsonResponse> Pipeline::run(AcceptedRequest request, Trace& trac
     bool stopped = co_await cancelled();
     if (!stopped) {
         using namespace std::chrono_literals;
-        const bool may_retry = protocol_ != ProviderProtocol::LocalCliText && trace.sentence.is_null();
+        const bool may_retry = rate_limit_retries_ > 0 && protocol_ != ProviderProtocol::LocalCliText &&
+                               trace.sentence.is_null();
         trace.provider_started = std::chrono::steady_clock::now();
         auto body = may_retry ? outbound->body : std::move(outbound->body);
         ++trace.provider_attempts;
         reply = co_await provider_(std::move(body), outbound->output_token_limit);
         const auto jitter = std::chrono::milliseconds(std::hash<std::string_view>{}(trace.id) % 501);
-        for (const auto backoff : {1s, 2s}) {
+        for (unsigned retry = 0; retry < rate_limit_retries_; ++retry) {
             if (!may_retry || !reply || reply->status != 429 || co_await cancelled()) break;
             const auto requested = reply->retry_after.value_or(0s);
             if (requested > 5s) break;
+            const auto backoff = std::chrono::seconds{1u << retry};
             const auto delay = std::max(backoff, requested) + jitter;
             if (std::chrono::steady_clock::now() + delay >= trace.deadline) break;
             asio::steady_timer wait(co_await asio::this_coro::executor, delay);

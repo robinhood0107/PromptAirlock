@@ -187,6 +187,26 @@ TEST(GatewayConfig, LocalCliUsesOnlyAConfiguredExecutableAndResultFormat) {
 #endif
 }
 
+TEST(GatewayConfig, RateLimitRetriesAreBoundedAndHttpsOnly) {
+    auto j = valid();
+    EXPECT_EQ(parse(j)->provider.rate_limit_retries, 2u);
+    for (const auto count : {0u, 5u}) {
+        j["provider"]["rate_limit_retries"] = count;
+        const auto config = parse(j);
+        ASSERT_TRUE(config);
+        EXPECT_EQ(config->provider.rate_limit_retries, count);
+    }
+    for (const auto count : {-1, 6}) {
+        j["provider"]["rate_limit_retries"] = count;
+        expect_error(j, ConfigProblem::InvalidValue, "provider.rate_limit_retries");
+    }
+    j["provider"]["rate_limit_retries"] = 5.0;
+    expect_error(j, ConfigProblem::WrongType, "provider.rate_limit_retries");
+    j["provider"] = {{"protocol", "local_cli"}, {"model", "demo-alias"}, {"rate_limit_retries", 5},
+                     {"cli", {{"executable", std::filesystem::temp_directory_path().string()}}}};
+    expect_error(j, ConfigProblem::InvalidValue, "provider.rate_limit_retries");
+}
+
 TEST(GatewayConfig, ReasoningEffortAcceptsOnlyKnownJsonLinesValues) {
     auto j = valid();
     j["provider"] = {{"protocol", "local_cli"}, {"model", "demo-alias"},

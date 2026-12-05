@@ -16,6 +16,9 @@ enum class ProviderProtocol : std::uint8_t { ChatCompletions, GenerateContent, M
 enum class ProviderCredentialMode : std::uint8_t { Bearer, ApiKeyHeader };
 enum class CliOutputFormat : std::uint8_t { Json, JsonLines };
 
+inline constexpr unsigned default_rate_limit_retries = 2;
+inline constexpr unsigned max_rate_limit_retries = 5;
+
 struct ProviderReply {
     unsigned status;
     std::string body;

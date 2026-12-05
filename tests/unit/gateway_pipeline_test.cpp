@@ -142,7 +142,8 @@ protected:
     gw::Pipeline make(const detect::Detectors& detectors, std::size_t in_flight_limit = gw::pipeline_in_flight_limit,
                       std::chrono::milliseconds time_limit = gw::request_time_limit, gw::SentenceCheck sentence = {},
                       prompt_airlock::audit::AuditLog* audit = nullptr, std::filesystem::path extractor = {},
-                      gw::ProviderProtocol protocol = gw::ProviderProtocol::ChatCompletions) {
+                      gw::ProviderProtocol protocol = gw::ProviderProtocol::ChatCompletions,
+                      unsigned rate_limit_retries = gw::default_rate_limit_retries) {
         return gw::Pipeline(
             detectors,
             [this]() -> std::expected<gw::PseudonymScope, core::VaultError> {
@@ -174,7 +175,7 @@ protected:
                     answer_ ? answer_(sent_.back()) : pa_mock::make_answer(sent_.back()), provider_retry_after_};
             },
             *core::OutputTokenCap::make(512), "demo-alias", work_.get_executor(), audit, in_flight_limit, time_limit,
-            std::move(sentence), std::move(extractor), protocol);
+            std::move(sentence), std::move(extractor), protocol, rate_limit_retries);
     }
 
     gw::JsonResponse run(const gw::Pipeline& pipeline, std::string body,
@@ -962,6 +963,21 @@ TEST_F(GatewayPipeline, StopsAfterTwo429Retries) {
     EXPECT_EQ(live_scopes_, 0);
 }
 
+TEST_F(GatewayPipeline, StopsAfterFiveConfigured429Retries) {
+    provider_status_ = 429;
+    const auto pipeline = make(detectors_, gw::pipeline_in_flight_limit, gw::request_time_limit, {}, nullptr, {},
+                               gw::ProviderProtocol::ChatCompletions, 5);
+    const auto start = std::chrono::steady_clock::now();
+    const auto reply = run(pipeline, ask("담당자 연락처 010-2345-6789"));
+    EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::seconds(31));
+    EXPECT_EQ(code_of(reply), "provider_rate_limited");
+    ASSERT_EQ(sent_.size(), 6u);
+    EXPECT_EQ(sent_.front().find("010-2345-6789"), std::string::npos);
+    for (const auto& body : sent_) EXPECT_EQ(body, sent_.front());
+    EXPECT_EQ(scope_open_calls_, 1);
+    EXPECT_EQ(live_scopes_, 0);
+}
+
 TEST_F(GatewayPipeline, Stops429RetryWhenRequestBudgetIsTooShort) {
     provider_status_ = 429;
     const auto pipeline = make(detectors_, gw::pipeline_in_flight_limit, std::chrono::milliseconds(400));
@@ -973,7 +989,8 @@ TEST_F(GatewayPipeline, Stops429RetryWhenRequestBudgetIsTooShort) {
 TEST_F(GatewayPipeline, ApprovedRequestKeepsSingleAttemptOn429) {
     provider_status_ = 429;
     std::atomic<int> detections{0};
-    const auto pipeline = make(detectors_, gw::pipeline_in_flight_limit, gw::request_time_limit, fake_sentence(detections));
+    const auto pipeline = make(detectors_, gw::pipeline_in_flight_limit, gw::request_time_limit, fake_sentence(detections),
+                               nullptr, {}, gw::ProviderProtocol::ChatCompletions, 5);
     const auto body = ask("동료가 정신과 진료를 받는다고 합니다.");
     const auto pending = run(pipeline, body);
     ASSERT_EQ(pending.status, 409u) << pending.body;
