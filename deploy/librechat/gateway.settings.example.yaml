@@ -1,0 +1,26 @@
+services:
+  gateway:
+    environment:
+      PA_GATEWAY_MANAGED_CONFIG: "1"
+
+x-prompt-airlock:
+  listen:
+    address: 127.0.0.1
+    port: 18743
+    certificate_chain: certs/server.pem
+    private_key: certs/server.key
+  provider:
+    url: https://provider.example.test/v1/chat/completions
+    protocol: chat_completions
+    credential_mode: bearer
+    credential_file: secrets/provider.bin
+    model: example-model
+    rate_limit_retries: 5
+  origins:
+    - name: librechat
+      token_sha256: ${PA_ORIGIN_TOKEN_SHA256:?set PA_ORIGIN_TOKEN_SHA256 in .env}
+      grade_policy: o-only
+  internal_terms: []
+  output_token_cap: 4096
+  compat:
+    chat_app: true

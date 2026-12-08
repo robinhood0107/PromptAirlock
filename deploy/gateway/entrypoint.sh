@@ -21,6 +21,19 @@ secure_runtime() {
   find "$data_dir/secrets" -type f -exec chmod 600 {} +
 }
 
+check_runtime() (
+  if [ "${PA_GATEWAY_MANAGED_CONFIG:-0}" = 1 ] && ! cmp -s "$source_dir/config.json" "$data_dir/config.json"; then
+    # 자격과 볼륨은 그대로 두고, 같은 경로 기준으로 검증된 설정만 교체한다.
+    next_config=$(mktemp "$data_dir/.managed-config.XXXXXXXX") || return 1
+    trap 'rm -f "$next_config"' EXIT
+    install -m 0600 "$source_dir/config.json" "$next_config" || return 1
+    "$app" check "$next_config" >/dev/null 2>&1 || return 1
+    mv "$next_config" "$data_dir/config.json"
+  else
+    "$app" check "$data_dir/config.json" >/dev/null 2>&1
+  fi
+)
+
 seed_runtime() {
   : > "$seed_marker"
   mkdir -p "$data_dir/certs" "$data_dir/secrets" "$data_dir/audit"
@@ -39,7 +52,7 @@ seed_runtime() {
 
 if [ -f "$ready_marker" ]; then
   secure_runtime
-  if ! "$app" check "$data_dir/config.json" >/dev/null 2>&1; then
+  if ! check_runtime; then
     printf '%s\n' 'runtime check failed' >&2
     exit 1
   fi
@@ -49,7 +62,7 @@ elif [ -f "$seed_marker" ]; then
   seed_runtime
 elif [ -f "$data_dir/config.json" ]; then
   secure_runtime
-  if ! "$app" check "$data_dir/config.json" >/dev/null 2>&1; then
+  if ! check_runtime; then
     printf '%s\n' 'existing runtime check failed' >&2
     exit 1
   fi
