@@ -88,3 +88,4 @@ training/.cache/
 __pycache__/
 /deploy/gateway/dist/
 /deploy/librechat/gateway-runtime/
+/deploy/librechat/gateway.settings.yaml

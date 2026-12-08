@@ -29,6 +29,30 @@ docker compose --project-name librechat-local up --pull never -d
 
 차단·확인 요청의 LibreChat API HTTP 상태와 Gateway 판정은 구분해서 봅니다. 앱의 HTTP 200은 보호된 provider 왕복 성공을 뜻하지 않습니다. 승인 후 원래 출처와 같은 본문을 한 번 다시 보내며, Gateway는 보호 단계를 다시 거칩니다. 승인, 차단, 미리보기, 설정과 상태 점검은 외부 provider를 직접 호출하지 않습니다.
 
+## YAML로 게이트웨이 설정 관리
+
+컨테이너·네트워크·볼륨은 `compose.yaml`, 화면과 첨부 정책은 `librechat.yaml`, 게이트웨이의 모델·HTTPS 주소·출처 등급·보호어·출력 상한·재시도는 [운영 설정 예제](gateway.settings.example.yaml)의 `x-prompt-airlock`에서 관리합니다. 이 블록에는 기존 `config.json` 스키마의 같은 키를 YAML로 적습니다. 설정에 없는 기능은 제품의 기본 동작을 따릅니다.
+
+`gateway.settings.example.yaml`을 `gateway.settings.yaml`로 복사합니다. `.env`의 `PA_ORIGIN_TOKEN_SHA256`에는 기존 출처 토큰의 64자리 SHA-256을 큰따옴표로 감싸 넣습니다. 인증서 파일명과 게이트웨이 운영 경로는 `x-prompt-airlock`과 실제 파일 배치를 맞춥니다. 샘플은 유효한 발급자가 없는 예시 주소이므로, 사용 전 승인된 주소와 모델 별칭을 지정하세요.
+
+- 대부분의 HTTPS 연결에서 `credential_mode: bearer`를 씁니다. 보호된 `secrets/provider.bin`에 제공자 API 키 또는 발급된 단기 액세스 토큰을 저장합니다. 서비스 계정 파일을 쓰는 발급자는 운영자가 별도로 실행하고, 토큰 파일의 갱신은 [제공자 자격 운영 절차](../../docs/provider-credential-operations.md)를 따릅니다. `generate_content` 규격에서 헤더 키를 쓰는 연결은 `credential_mode: api_key_header`와 `protocol: generate_content`를 함께 지정합니다.
+- YAML에는 파일 경로와 운영 설정을 둡니다. 키 원문, 서비스 계정 파일, 실데이터 설정, 생성된 JSON과 `.env`는 보호된 운영 저장소에서 관리합니다. 샘플의 `.env`는 값을 채워야 하며 인증서와 비밀 입력 폴더는 첫 기동 전에 준비합니다.
+- PDF 추출용 이미지는 PDFium 활성 Linux 패키지를 사용합니다. 여러 고정 모델을 동시에 제공하려면 [중앙 모델 연결 안내](../../docs/central-model-routing.md)대로 모델에 맞는 게이트웨이를 각각 연결합니다.
+
+`deploy/librechat/`에서 렌더러를 실행하면 Compose가 읽은 YAML로 보호된 runtime 입력 폴더의 `config.json`을 작성합니다. Compose 구성 확인에는 `config --quiet`를 사용합니다.
+
+```bash
+node render-gateway-config.mjs
+docker compose -f compose.yaml -f gateway.settings.yaml --project-name librechat-local config --quiet
+docker compose -f compose.yaml -f gateway.settings.yaml --project-name librechat-local build gateway
+docker compose -f compose.yaml -f gateway.settings.yaml --project-name librechat-local pull api mongodb
+docker compose -f compose.yaml -f gateway.settings.yaml --project-name librechat-local up --pull never -d
+```
+
+설치 뒤 `gateway.settings.yaml`을 수정했으면 `node render-gateway-config.mjs`를 다시 실행하고, 같은 두 Compose 파일로 `up --no-deps --force-recreate --pull never -d gateway`를 호출합니다. 게이트웨이가 기존 런타임 볼륨의 인증서와 자격을 사용해 새 설정을 검증합니다. 성공하면 그 설정으로 시작하고, 실패하면 직전 런타임 설정 파일을 보존한 채 기동을 실패 처리합니다. 전 상태로 복귀하려면 직전 YAML을 복원해서 다시 렌더링하고 게이트웨이를 올립니다. 포트를 조정하면 `librechat.yaml`의 `baseURL`도 맞춘 뒤 `api`를 다시 시작합니다.
+
+실행 중 API 키나 액세스 토큰만 교체할 때는 발급 작업의 표준 출력을 같은 프로젝트의 `docker compose exec -T gateway /opt/prompt-airlock/bin/prompt-airlock protect-credential - /var/lib/prompt-airlock/secrets/provider.bin`에 연결합니다. 다른 `provider.credential_file`을 지정했다면 컨테이너의 해당 경로를 씁니다. 게이트웨이는 다음 요청 전에 파일을 다시 읽습니다.
+
 ## 저장, 보존, 백업과 복구
 
 MongoDB의 `mongodb_data` volume에는 계정, 대화와 업로드 메타데이터가 저장됩니다. `librechat_uploads` volume에는 앱이 보관하는 첨부 파일이 남을 수 있습니다. Gateway 설정·인증서·자격은 `gateway_runtime`, 감사 이력은 `gateway_audit` volume에 저장됩니다. LibreChat의 원문 대화 저장은 Gateway의 가명화 저장과 다릅니다.
