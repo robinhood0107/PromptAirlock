@@ -10,6 +10,18 @@ LibreChat의 선택형 승인 연결과 Open WebUI의 선택형 Pipe에 같은 �
 
 두 앱의 관리자가 파일 경로를 지정합니다. 채팅 사용자는 제공자 주소나 자격 증명을 입력하지 않습니다. 앱 서버에서 확인할 수 있는 HTTPS 루프백만 목록에 등록할 수 있습니다.
 
+### 여러 모델 설정을 한 번에 준비하기
+
+사용할 제공자마다 기존 게이트웨이 설정 파일을 하나 준비합니다. `templates.json`의 키는 `model-policy.json`에서 사용한 `provider` 이름, 값은 설정 파일 경로입니다. 경로는 `templates.json` 위치를 기준으로 해석합니다. `cloud-catalog.json`과 `local-catalog.json`은 각 계정에서 조회한 `{ "provider": "cloud", "models": ["configured-model"] }` 형식의 목록입니다.
+
+```powershell
+node examples/prepare-model-gateway.mjs --batch templates.json model-policy.json new-gateways cloud-catalog.json local-catalog.json
+```
+
+새 출력 폴더에서 `config-<id>.json`과 `routes.candidate.json`을 확인합니다. 기존 목록의 운영자 허용 및 제공자 조회 조건을 만족하는 항목만 생성합니다. 각 설정은 모델 행의 고유 포트와 같은 템플릿의 보호·인증 설정을 사용합니다. 게이트웨이는 로컬 루프백에 둡니다.
+
+각 인스턴스에 전용 작업 위치를 지정하고 `prompt-airlock check`와 승인된 합성 응답 검증을 마친 뒤 실제 앱 목록을 게시합니다. 추가는 새 행과 미사용 포트를 지정하고, 교체는 행의 `providerModel`을 변경합니다. 제거는 `enabled`를 `false`로 지정해 목록을 먼저 다시 게시한 뒤 인스턴스를 중지합니다. 재설정 때마다 새 출력 폴더를 사용합니다.
+
 ### 중앙 파일에서 추론 강도 바꾸기
 
 로컬 CLI에서 `result_format`이 `json_lines`인 연결의 설정은 운영자가 관리합니다. `model-policy.json`에서 해당 모델의 행에 `"reasoningEffort": "high"`를 추가하세요. 지원 값은 `low`, `medium`, `high`, `xhigh`, `max`, `ultra`입니다. 선택한 모델 카탈로그에 표시된 값만 사용하세요. 필드를 지우고 적용하면 모델 기본값을 사용합니다. HTTPS 연결과 `json` 실행 형식에는 이 필드를 사용하지 않습니다.
