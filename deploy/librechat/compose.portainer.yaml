@@ -3,13 +3,14 @@ services:
   api:
     image: librechat/librechat:v0.8.9
     restart: unless-stopped
-    network_mode: host
+    ports:
+      - "${PA_WEB_BIND_IP:-127.0.0.1}:${PA_WEB_PORT:-3080}:${PA_WEB_PORT:-3080}"
     depends_on:
       mongodb: {condition: service_healthy}
       gateway-config: {condition: service_completed_successfully}
     environment:
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
-      DOMAIN_CLIENT: "${PA_WEB_URL:-http://127.0.0.1:${PA_WEB_PORT:-3080}}"
+      DOMAIN_CLIENT: "${PA_WEB_URL:-http://${PA_WEB_BIND_IP:-127.0.0.1}:${PA_WEB_PORT:-3080}}"
       PORT: "${PA_WEB_PORT:-3080}"
     entrypoint: [node, /assets/app.mjs]
     volumes:
@@ -20,7 +21,6 @@ services:
   mongodb:
     image: ${PA_MONGO_IMAGE:-mongo:8.0.40}
     restart: unless-stopped
-    network_mode: host
     entrypoint: [/bin/sh, -ec]
     command:
       - |
@@ -44,7 +44,6 @@ services:
   gateway:
     image: pjjpjj111/prompt-airlock:latest
     restart: unless-stopped
-    network_mode: host
     dns: "${PA_DNS_SERVER:-}"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -80,7 +79,6 @@ services:
   gateway-volumes:
     image: pjjpjj111/prompt-airlock:latest
     user: "0:0"
-    network_mode: none
     read_only: true
     cap_drop: [ALL]
     cap_add: [CHOWN, FOWNER]
@@ -96,7 +94,22 @@ services:
               { echo "gateway-volumes: cannot set owner permissions on $$folder. Check the NAS mount and ACL." >&2; exit 1; }
           done
         fi
-        exec /bin/sh /opt/prompt-airlock/portainer/prepare.sh
+        /bin/sh /opt/prompt-airlock/portainer/prepare.sh
+        # 현재 배포 이미지의 루프백 설정을 스택 내부 주소로 바꿉니다.
+        sed -i -e 's/@127\.0\.0\.1:27017/@mongodb:27017/' \
+          -e "s/HOST: '127\.0\.0\.1'/HOST: '0.0.0.0'/" \
+          -e "s|DOMAIN_SERVER: process.env.DOMAIN_CLIENT,|DOMAIN_SERVER: process.env.DOMAIN_CLIENT, SESSION_COOKIE_SECURE: /^http:/i.test(process.env.DOMAIN_CLIENT) ? 'false' : 'true',|" /assets/app.mjs
+        sed -i 's/--bind_ip 127\.0\.0\.1/--bind_ip_all/' /assets/mongo.sh
+        sed -i 's|https://127\.0\.0\.1:18743/v1|https://gateway:18743/v1|' /assets/librechat.yaml
+        sed -i -e "s/address: '127\.0\.0\.1'/address: '0.0.0.0'/" \
+          -e "s|'certs/server.pem'|'/run/prompt-airlock/certs/bridge/server.pem'|" \
+          -e "s|'certs/server.key'|'/run/prompt-airlock/certs/bridge/server.key'|" /assets/settings.js
+        grep -qF '@mongodb:27017' /assets/app.mjs
+        grep -qF "HOST: '0.0.0.0'" /assets/app.mjs
+        grep -qF -- '--bind_ip_all' /assets/mongo.sh
+        grep -qF 'https://gateway:18743/v1' /assets/librechat.yaml
+        grep -qF "address: '0.0.0.0'" /assets/settings.js
+        grep -qF '/run/prompt-airlock/certs/bridge/server.pem' /assets/settings.js
     volumes:
       - portainer_assets:/assets
       - db_auth:/db-auth
@@ -110,7 +123,6 @@ services:
   gateway-tls:
     image: ${PA_MONGO_IMAGE:-mongo:8.0.40}
     user: "1000:1000"
-    network_mode: none
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     depends_on:
@@ -122,40 +134,34 @@ services:
         command -v openssl >/dev/null || fail 'OpenSSL is missing from the MongoDB image.'
         [ -w /seed ] && [ -x /seed ] || fail 'gateway-input must allow write and search access for UID 1000.'
         [ -w /app-trust ] && [ -x /app-trust ] || fail 'app-trust must allow write and search access for UID 1000.'
-        if [ -f /existing/.runtime-seeded ]; then
-          [ -s /existing/certs/ca.pem ] || fail 'The initialized gateway-runtime is missing its CA. Restore it from backup.'
-        else
-          cert=/seed/certs/server.pem
-          key=/seed/certs/server.key
-          ca=/seed/certs/ca.pem
-          if [ -e "$$cert" ] || [ -e "$$key" ] || [ -e "$$ca" ]; then
-            [ -s "$$cert" ] && [ -s "$$key" ] || fail 'The TLS certificate and key are incomplete. Restore the original pair.'
-            if [ ! -s "$$ca" ]; then
-              [ ! -L "$$ca" ] &&
-                [ "$$(openssl x509 -in "$$cert" -noout -subject -nameopt RFC2253)" = 'subject=CN=prompt-airlock' ] &&
-                openssl verify -check_ss_sig -verify_ip 127.0.0.1 -CAfile "$$cert" "$$cert" >/dev/null 2>&1 &&
-                cert_key=$$(openssl x509 -in "$$cert" -pubkey -noout) &&
-                [ "$$cert_key" = "$$(openssl pkey -in "$$key" -passin pass: -pubout)" ] &&
-                { [ ! -e /app-trust/ca.pem ] || cmp -s "$$cert" /app-trust/ca.pem; } ||
-                fail 'CA recovery requires the original matching, self-signed stack certificate and key.'
-              staged=$$(mktemp /seed/certs/.ca.XXXXXX)
-              trap 'rm -f "$$staged"' EXIT
-              install -m 0644 "$$cert" "$$staged" && mv -f "$$staged" "$$ca" || fail 'Cannot restore the CA in gateway-input/certs.'
-              echo 'gateway-tls: restored the original stack CA.'
-            fi
-          fi
+        umask 077
+        mkdir -p /seed/certs /seed/secrets
+        bridge=/seed/certs/bridge
+        if [ ! -e "$$bridge" ] && [ ! -L "$$bridge" ]; then
+          staged=$$(mktemp -d /seed/certs/.bridge.XXXXXX)
+          trap 'rm -f "$$staged/server.pem" "$$staged/server.key" "$$staged/ca.pem"; rmdir "$$staged"' EXIT
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+            -subj /CN=prompt-airlock -addext subjectAltName=DNS:gateway \
+            -keyout "$$staged/server.key" -out "$$staged/server.pem"
+          install -m 0644 "$$staged/server.pem" "$$staged/ca.pem"
+          mv -T "$$staged" "$$bridge"
+          trap - EXIT
         fi
-        /bin/sh /assets/tls.sh /bin/true || fail 'TLS initialization failed. Check earlier errors and the existing certificate files.'
+        openssl verify -verify_hostname gateway -CAfile "$$bridge/ca.pem" "$$bridge/server.pem" >/dev/null ||
+          fail 'The bridge certificate must be valid for DNS:gateway and trusted by its CA.'
+        cert_key=$$(openssl x509 -in "$$bridge/server.pem" -pubkey -noout)
+        [ "$$cert_key" = "$$(openssl pkey -in "$$bridge/server.key" -passin pass: -pubout)" ] ||
+          fail 'The bridge certificate must match its private key.'
+        test -e /seed/certs/provider-ca.pem ||
+          install -m 0644 /etc/ssl/certs/ca-certificates.crt /seed/certs/provider-ca.pem
+        install -m 0644 "$$bridge/ca.pem" /app-trust/ca.pem
     volumes:
-      - portainer_assets:/assets:ro
       - "${PA_DATA_ROOT:-gateway_input}${PA_DATA_ROOT:+/gateway-input}:/seed"
-      - "${PA_DATA_ROOT:-gateway_runtime}${PA_DATA_ROOT:+/gateway-runtime}:/existing:ro"
       - "${PA_DATA_ROOT:-app_trust}${PA_DATA_ROOT:+/app-trust}:/app-trust"
 
   gateway-config:
     image: librechat/librechat:v0.8.9
     user: "1000:1000"
-    network_mode: none
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     depends_on:
@@ -296,6 +302,9 @@ services:
     volumes:
       - portainer_assets:/assets:ro
       - "${PA_DATA_ROOT:-gateway_models}${PA_DATA_ROOT:+/models}:/models"
+
+networks:
+  default: {}
 
 volumes:
   portainer_assets:

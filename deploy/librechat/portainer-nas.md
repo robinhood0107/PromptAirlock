@@ -34,7 +34,7 @@ PA_DATA_ROOT/
 - 공개 CA를 사용하는 제공자는 폴더를 비워 둡니다. 2단계 환경변수를 넣으면 전용 컨테이너가 자격 전용 메모리 볼륨에 `provider.bin`을 권한 `0600`으로 만듭니다. Docker 호스트의 `local` 볼륨 드라이버가 `tmpfs`를 지원해야 합니다.
 - SSH 없이 백업을 설치하려면 File Station에서 `PA_DATA_ROOT` 아래의 `models/`에 검증된 `prompt-airlock-ner.tar.gz`를 업로드합니다. 본 스택에 `PA_FETCH_MODELS=false`를 넣고 갱신하면 `gateway-models`가 압축 파일과 모델의 SHA-256을 검증한 뒤 `models/ner/`에 설치합니다.
 - `PA_FETCH_MODELS=true`를 쓰면 원본 고정 커밋에서 모델을 내려받습니다. 같은 압축 파일을 제공하는 HTTPS 주소가 있다면 `PA_MODEL_BACKUP_URL`을 지정해 원본 실패 때 사용합니다. `PA_FETCH_MODELS=false`이면 원본을 건너뛰고 이 주소를 사용합니다. 검증된 모델이 이미 설치되어 있으면 재사용합니다.
-- 첫 실행에 Gateway 설정, 내부 TLS 인증서와 공개 CA를 생성합니다. 사설 CA를 쓰는 외부 제공자는 `gateway-input/certs/provider-ca.pem`을 추가합니다. 자체 Gateway 인증서를 쓰는 경우 같은 폴더에 `server.pem`, `server.key`, `ca.pem`을 두고 SAN에 `IP:127.0.0.1`을 포함합니다.
+- 브리지 배포의 Gateway 인증서는 `gateway-input/certs/bridge/`에서 별도로 준비합니다. 자체 인증서를 쓰려면 이 폴더에 `server.pem`, `server.key`, `ca.pem`을 두고 서버 인증서의 SAN에 `DNS:gateway`를 포함합니다. 사설 CA를 쓰는 외부 제공자의 CA는 `gateway-input/certs/provider-ca.pem`에 둡니다.
 
 처음부터 시작하려면 기존 스택을 중지하고 새 이름의 스택과 빈 저장 위치를 선택합니다. 기존 데이터를 이 구성으로 이관할 때는 첫 배포에 원래 앱·DB 자격을 함께 지정합니다. 앱 자격은 `app-trust/settings.json`, DB 초기화 자격은 `db_auth` 볼륨에 저장되므로 접근을 제한하고 암호화 백업에 포함합니다. 기존 스택을 업데이트할 때는 현재의 `PA_DATA_ROOT` 값과 스택 이름을 유지합니다. 저장 방식을 바꾸면 새 저장 위치에 연결되므로, 기존 계정과 대화를 이어 쓰려면 먼저 데이터를 옮깁니다. Docker 볼륨을 사용하는 스택을 내릴 때는 볼륨 삭제 옵션을 선택하지 않습니다.
 
@@ -46,13 +46,15 @@ PA_DATA_ROOT/
    ```dotenv
    PA_DATA_ROOT=
    ALLOW_REGISTRATION=true
-   PA_WEB_PORT=38080
+   PA_WEB_PORT=43280
+   PA_WEB_BIND_IP=192.168.1.50
    ```
 
    | 변수 | 입력값 |
    |---|---|
-   | `PA_WEB_PORT` | NAS에서 LibreChat이 듣는 포트입니다. 생략하면 `3080`입니다. |
-   | `PA_WEB_URL` | HTTPS 프록시를 쓰면 브라우저에서 접속할 주소를 넣습니다. 예를 들어 `https://chat.example.com`입니다. SSH 터널로 접속하면 비워 둡니다. |
+   | `PA_WEB_PORT` | NAS에 공개하는 LibreChat 포트입니다. 생략하면 `3080`입니다. |
+   | `PA_WEB_BIND_IP` | LibreChat을 공개할 NAS 내부 IP입니다. 예시 IP는 실제 NAS IP로 바꿉니다. 비우면 NAS의 `127.0.0.1`에 공개합니다. |
+   | `PA_WEB_URL` | 기본 접속 주소를 덮어쓸 때 입력합니다. 기존 HTTPS 프록시를 쓴다면 브라우저에서 접속하는 HTTPS 주소를 넣습니다. |
    | `PA_PROVIDER_URL`, `PA_PROVIDER_MODEL` | 제공자의 HTTPS API 전체 주소와 해당 모델 ID를 넣습니다. |
    | `PA_PROVIDER_PROTOCOL`, `PA_PROVIDER_CREDENTIAL_MODE` | Chat Completions 호환 API는 `chat_completions`, `bearer`를 씁니다. Generate Content API는 `generate_content`와 제공자가 요구하는 `bearer` 또는 `api_key_header`를 씁니다. |
    | `ALLOW_REGISTRATION` | 새 DB에서 첫 계정을 만드는 동안 `true`로 둡니다. |
@@ -79,18 +81,16 @@ MongoDB는 기동 전에 `mongo` 폴더의 소유자 권한을 맞추고 실제 
 
 `gateway-volumes`는 NAS에 연결한 앱 폴더의 소유자에게 쓰기와 탐색 권한을 부여합니다. 이 단계에서 권한 오류가 나거나 `gateway-tls`가 여전히 `gateway-input` 또는 `app-trust`에 쓸 수 없다고 표시하면 Portainer의 해당 컨테이너 로그를 확인합니다. NAS 공유 폴더의 ACL이 쓰기를 막는다면 표시된 폴더에서 앱 UID 1000의 권한을 확인합니다.
 
-첫 실행 도중 자동 인증서의 CA만 빠진 경우에는 인증서와 키를 검증해 원래 CA를 복구합니다. 초기화가 끝난 볼륨이나 자체 인증서가 손상된 경우에는 원본 파일을 백업에서 복원한 뒤 스택을 갱신합니다.
+기존 루프백 스택을 갱신하면 브리지용 인증서를 별도로 자동 생성합니다. 기존 인증서와 데이터는 원래 위치에 남습니다. 브리지용 인증서 파일이 이미 있다면 세 파일을 함께 검증합니다.
 
 초기화 컨테이너의 `Exited (0)`은 정상 완료 기록입니다. 그대로 두어도 되고, 화면에서 정리하려면 스택이 정상 기동한 뒤 `gateway-volumes`, `gateway-tls`, `gateway-config`, `gateway-models` 컨테이너를 삭제합니다. 볼륨은 보존합니다. 다음 스택 배포 때 Compose가 필요한 초기화 컨테이너를 다시 만듭니다.
 
 ## 3. 접속하고 첫 계정을 만듭니다
 
-| 접속 방법 | 설정 |
-|---|---|
-| NAS의 HTTPS 프록시 | 위 예시의 프록시 대상은 `http://127.0.0.1:38080`입니다. `PA_WEB_URL`에 지정한 HTTPS 주소를 브라우저에서 엽니다. |
-| 다른 PC에서 SSH 터널 | `ssh -N -L 38080:127.0.0.1:38080 사용자@NAS주소`를 실행하고 그 창을 켜 둔 채 브라우저에서 `http://127.0.0.1:38080`을 엽니다. |
+1. 같은 내부망에서 `http://NAS내부IP:43280`을 엽니다. 직접 HTTP로 접속하는 동안 브라우저와 NAS 사이의 로그인 정보는 암호화되지 않으므로 신뢰하는 내부망으로 접근을 제한합니다. 기존 HTTPS 프록시를 사용하는 경우 프록시 대상을 NAS 내부 IP와 `PA_WEB_PORT`로 지정합니다.
+2. 새 DB에서는 가입 화면에서 정한 첫 이메일과 암호가 관리자 계정이 됩니다. 가입한 뒤 `ALLOW_REGISTRATION=false`로 바꾸고 스택을 갱신합니다. 이후 계정은 LibreChat 컨테이너에서 `npm run create-user`로 추가하고 `npm run reset-password`로 암호를 재설정합니다.
 
-LibreChat, Gateway와 MongoDB는 NAS의 루프백에 바인딩됩니다. 새 DB에서는 가입 화면에서 정한 첫 이메일과 암호가 관리자 계정이 됩니다. 가입한 뒤 `ALLOW_REGISTRATION=false`로 바꾸고 스택을 갱신합니다. 이후 계정은 LibreChat 컨테이너에서 `npm run create-user`로 추가하고 `npm run reset-password`로 암호를 재설정합니다.
+스택의 모든 서비스는 `<스택이름>_default` 브리지 하나에 연결됩니다. Portainer의 `Networks`에서 실제 서브넷을 확인합니다. NAS에는 LibreChat의 웹 포트만 공개합니다. 방화벽에서 웹 포트로 들어오는 연결은 허용할 내부망 대역으로 제한합니다. 외부 모델을 쓴다면 브리지 대역의 DNS 및 HTTPS 아웃바운드 규칙을 적용합니다. NAS 외부에서 보게 되는 발신 IP는 Docker의 NAT를 거쳐 NAS IP일 수 있습니다.
 
 Vertex 토큰 발급이 실패하면 `gateway-credential` 로그에서 실패 항목을 확인합니다. 전용 컨테이너는 기존 파일을 보존하고 다시 시도합니다.
 

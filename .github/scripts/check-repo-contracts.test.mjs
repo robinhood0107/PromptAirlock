@@ -104,7 +104,7 @@ test('Portainer 스택은 NAS 경로를 생략하면 선언된 Docker 볼륨을 
     assert.match(stack, new RegExp(`^  ${volume}:$`, 'm'));
     return `${volume}/${folder}`;
   });
-  assert.equal(switches.length, 20);
+  assert.equal(switches.length, 19);
   assert.deepEqual([...new Set(sources)].sort(), [
     'app_trust/app-trust', 'gateway_audit/gateway-audit', 'gateway_input/gateway-input',
     'gateway_models/models', 'gateway_runtime/gateway-runtime', 'librechat_uploads/uploads', 'mongodb_data/mongo',
@@ -124,15 +124,20 @@ test('Portainer 모델 가져오기는 빌드와 동일한 커밋과 해시를 �
   for (const [, name, digest] of files) assert.ok(stack.includes(digest + '  ' + name));
 });
 
-test('Portainer 앱 주소와 포트의 기본값이 일치하고 수신 주소는 루프백이다', () => {
+test('Portainer 서비스는 브리지 하나를 공유하고 웹 포트만 게시한다', () => {
   const env = readFileSync(new URL('../../deploy/librechat/portainer.env.example', import.meta.url), 'utf8');
   const app = portainerStack.split(/^  mongodb:/m)[0];
   const webPort = '${PA_WEB_PORT:-3080}';
-  const webUrl = '${PA_WEB_URL:-http://127.0.0.1:' + webPort + '}';
+  const webUrl = '${PA_WEB_URL:-http://${PA_WEB_BIND_IP:-127.0.0.1}:' + webPort + '}';
   assert.ok(app.includes(`PORT: "${webPort}"`));
   assert.ok(app.includes(`DOMAIN_CLIENT: "${webUrl}"`));
-  const launcher = readFileSync(new URL('../../deploy/gateway/portainer/app.mjs', import.meta.url), 'utf8');
-  assert.ok(launcher.includes("HOST: '127.0.0.1'"));
+  assert.ok(app.includes('"${PA_WEB_BIND_IP:-127.0.0.1}:' + webPort + ':' + webPort + '"'));
+  assert.equal([...portainerStack.matchAll(/^    ports:/gm)].length, 1);
+  assert.doesNotMatch(portainerStack, /^    network_mode:/m);
+  assert.match(portainerStack, /^networks:\s+default: \{\}/m);
+  assert.ok(portainerStack.includes('https://gateway:18743/v1'));
+  assert.ok(portainerStack.includes('-verify_hostname gateway'));
+  assert.ok(portainerStack.includes("SESSION_COOKIE_SECURE: /^http:/i.test(process.env.DOMAIN_CLIENT) ? 'false' : 'true'"));
   assert.match(app, /^      gateway-config: \{condition: service_completed_successfully\}$/m);
   assert.doesNotMatch(app, /^      gateway:/m);
   assert.match(env, /^PA_WEB_PORT=3080$/m);
