@@ -12,7 +12,7 @@
 
 | 자료 | 열기 |
 |---|---|
-| 사전보고서 | [LaTeX 보고서 요약](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.md) |
+| 사전보고서 | [LaTeX 보고서 PDF](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.pdf), [요약](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.md) |
 | 월별 진행보고 | [9월 진행과 10월 계획](https://robinhood0107.github.io/prompt-airlock-webslide/2026-10/) |
 | 중간 보고 | [슬라이드](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/), [대본](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/script.md), [영상과 화면 ZIP](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/media/presentation-offline.zip) |
 | 기말 보고 | [슬라이드](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/), [대본](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/script.md), [영상과 화면 ZIP](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing-offline.zip) |

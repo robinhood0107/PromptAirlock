@@ -8,7 +8,7 @@ Prompt Airlock checks Korean workplace prompts and documents before they go to a
 
 | Material | Links |
 |---|---|
-| Preliminary research report | [LaTeX report summary](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.en.md) |
+| Preliminary research report | [LaTeX report PDF in Korean](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.pdf), [English summary](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.en.md) |
 | Monthly progress report | [September progress and October plan](https://robinhood0107.github.io/prompt-airlock-webslide/2026-10/) |
 | Midterm report | [Slides](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/), [speaker notes](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/script.md), [videos and screenshots](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/media/presentation-offline.zip) |
 | Final report | [Slides](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/), [speaker notes](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/script.md), [offline ZIP](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing-offline.zip) |
