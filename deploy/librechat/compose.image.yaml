@@ -1,4 +1,11 @@
 services:
   gateway:
     build: !reset null
-    image: ${PA_GATEWAY_IMAGE_REPO:?set the approved Gateway image repository}:latest
+    image: ${PA_GATEWAY_IMAGE_REPO:-pjjpjj111/prompt-airlock}:latest
+    volumes:
+      - type: bind
+        source: ${PA_GATEWAY_MODEL_DIR:?set the approved model directory}
+        target: /opt/prompt-airlock/share/models
+        read_only: true
+        bind:
+          create_host_path: false

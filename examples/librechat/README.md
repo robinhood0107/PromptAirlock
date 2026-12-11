@@ -9,7 +9,7 @@
 | LibreChat v0.8.9 | d4e85d2205c78413ee27d631d7e3b7313556f21d |
 | 위 커밋의 공식 소스 tar.gz SHA-256 | 619e7c75b203df7e451e186ae9189faa289f3ba846afe4b11fd7a4a4abe1ee08 |
 | 이 디렉터리의 approval.patch SHA-256 | ed6275fdd12062cf5e1b540bed9e7caaf349064fce1421b8750d60a1dc3d3d8b |
-| 이 디렉터리의 Dockerfile.approval SHA-256 | db33317bef088108d7fd18d6712d157ce1d2fb2b4a128b4962b6b3805c74105d |
+| 이 디렉터리의 Dockerfile.approval SHA-256 | 16e882c7157ed9f383c08145d329ac96c3339418982ecd5ed0b22b052feb3212 |
 
 1. 저장소 루트에서 아래 명령을 실행합니다. 소스 압축 파일의 해시를 검증한 뒤 풀고, 외부 개발용 링크 `prep-stream-dev-restack`는 제외합니다.
 
@@ -37,9 +37,9 @@
      --tag librechat-prompt-airlock-approval:0.8.9-local "$source_dir"
    ```
 
-Dockerfile은 Node 24.22.3 Alpine 이미지와 uv 0.6.13을 SHA-256으로 고정합니다. Alpine 패키지 17개의 버전을 명시하고 소스의 npm 잠금 파일은 `npm ci`로 적용합니다. 기본 CDN에 고정 OpenSSL 패키지가 없을 때는 [Alpine 공식 미러 목록](https://mirrors.alpinelinux.org/)에 있는 Latigo 미러의 서명된 저장소를 사용합니다.
+Dockerfile은 Node 24.24.0과 Alpine 3.25.0의 공식 이미지 및 uv 0.6.13을 SHA-256으로 고정합니다. Alpine 패키지 17개는 고정 버전을 서명된 저장소에서 설치하고, 소스의 npm 잠금 파일은 `npm ci`로 적용합니다. [Alpine 안정판](https://www.alpinelinux.org/releases/)
 
-표준 Dockerfile로 다시 빌드한 개인 키용 Linux amd64 로컬 이미지의 digest는 `sha256:8d6cc5fbbe2447c11cec5ffd23f8d4604502487b180b20a60d1c905f0ff792cf`입니다. 검수에 사용한 이미지의 식별자입니다. 다른 호스트에서 다시 빌드했거나 레지스트리를 사용할 때는 해당 환경에서 확인한 digest를 기록합니다.
+개인 키용 Linux amd64 로컬 이미지 태그는 `librechat-prompt-airlock:v0.8.9-alpine3.25.0`입니다. 다시 빌드했거나 레지스트리를 사용할 때는 해당 환경에서 확인한 digest를 기록합니다.
 
 ## 연결 설정
 

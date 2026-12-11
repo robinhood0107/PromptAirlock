@@ -88,7 +88,7 @@ Choose an administrator-provided model and send a synthetic prompt. Personal key
 
 ### Use an approved registry image
 
-In `deploy/librechat/.env`, set `PA_GATEWAY_IMAGE_REPO` to the repository name without a tag. Use the same runtime files as in step 2. In `deploy/librechat/`, run:
+In `deploy/librechat/.env`, set `PA_GATEWAY_MODEL_DIR` to the approved installation bundle's `share/models` directory. The default repository is `pjjpjj111/prompt-airlock`. Set `PA_GATEWAY_IMAGE_REPO` when using a different approved repository. Use the same runtime files as in step 2. In `deploy/librechat/`, run:
 
 ```bash
 docker compose -p librechat-local -f compose.yaml -f compose.image.yaml config --images
@@ -100,7 +100,7 @@ docker compose -p librechat-local -f compose.yaml -f compose.image.yaml ps
 ### Before deployment
 
 1. Start on a dedicated Linux amd64 host or VM. Keep the app, Gateway, and MongoDB on loopback. Use an approved internal access path for remote users. [Access control](deploy/librechat/README.md#배포-전-접근-통제)
-2. Use `:latest` for Prompt Airlock. Keep LibreChat v0.8.9 and MongoDB 8.0.20 on their Compose digests. Save the deployed Gateway digest and keep the previous image for rollback. The optional LibreChat build uses pinned source, Node, uv, Alpine packages, and the npm lockfile. [Build inputs](examples/librechat/README.md#고정-소스와-빌드)
+2. Use `:latest` for Prompt Airlock. Keep LibreChat v0.8.9 and MongoDB 8.0.40 on their Compose digests. Save the deployed Gateway digest and keep the previous image for rollback. The optional LibreChat build uses pinned source, Node, uv, Alpine packages, and the npm lockfile. [Image version rules](deploy/librechat/README.md#이미지-버전-규칙)
 3. Sign in to Docker and run the commands below for each deployed image. Replace `IMAGE` with the actual local image reference. Store a separate report with each digest.
 
    ```bash

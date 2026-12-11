@@ -1,6 +1,6 @@
 services:
   api:
-    image: ${PA_PERSONAL_LIBRECHAT_IMAGE:-librechat-prompt-airlock:v0.8.9-personal}
+    image: ${PA_PERSONAL_LIBRECHAT_IMAGE:-librechat-prompt-airlock:v0.8.9-alpine3.25.0}
     user: "1000:1000"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

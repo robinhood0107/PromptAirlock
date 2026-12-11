@@ -8,6 +8,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      docker_hub_digest:
+        description: Published Prompt Airlock digest to verify by anonymous pull
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -18,6 +24,7 @@ concurrency:
 
 jobs:
   repository-contracts:
+    if: github.event_name != 'workflow_dispatch' || inputs.docker_hub_digest == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -41,6 +48,7 @@ jobs:
         run: python -B -m unittest discover -s examples/open-webui -q
 
   linux-gcc14:
+    if: github.event_name != 'workflow_dispatch' || inputs.docker_hub_digest == ''
     runs-on: ubuntu-24.04
     # protobuf 처럼 큰 의존성을 처음 빌드할 때를 위한 여유. 캐시가 차면 수 분 안에 끝난다.
     timeout-minutes: 60
@@ -85,3 +93,36 @@ jobs:
       - name: Configure, build and test
         shell: bash
         run: tools/wsl-dev.sh cmake --workflow --preset linux-gcc14
+
+  docker-hub-pull:
+    if: github.event_name == 'workflow_dispatch' && inputs.docker_hub_digest != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      EXPECTED_DIGEST: ${{ inputs.docker_hub_digest }}
+    steps:
+      - name: Pull and verify the published Gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          image="pjjpjj111/prompt-airlock"
+          export DOCKER_CONFIG="$(mktemp -d)"
+          docker pull --platform linux/amd64 "$image:latest"
+          docker image inspect --format '{{json .RepoDigests}}' "$image:latest" |
+            jq -e --arg expected "$image@$EXPECTED_DIGEST" 'index($expected) != null'
+          test "$(docker image inspect --format '{{.Config.User}}' "$image:latest")" = '1000:1000'
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true --entrypoint sh "$image:latest" \
+            -c 'test -x /opt/prompt-airlock/bin/prompt-airlock && test ! -e /opt/prompt-airlock/share/models'
+          archive="$RUNNER_TEMP/gateway.tar"
+          docker save --output "$archive" "$image:latest"
+          tar -xOf "$archive" manifest.json | jq -er '.[0].Layers[]' > "$RUNNER_TEMP/layers"
+          while IFS= read -r layer; do
+            tar -xOf "$archive" "$layer" | tar -tf - > "$RUNNER_TEMP/layer-files"
+            if grep -Eq '(^|/)opt/prompt-airlock/share/models(/|$)|\.onnx$' "$RUNNER_TEMP/layer-files"; then
+              echo 'A model file was found in an image layer.' >&2
+              exit 1
+            fi
+          done < "$RUNNER_TEMP/layers"
+          printf 'Verified anonymous pull of %s@%s\n' "$image" "$EXPECTED_DIGEST"

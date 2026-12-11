@@ -45,10 +45,10 @@ git -C "$source_dir" -c core.autocrlf=false apply --check --whitespace=error "$e
 git -C "$source_dir" -c core.autocrlf=false apply --whitespace=error "$example_dir/personal.patch"
 cp "$example_dir/personal-provider.cjs" "$source_dir/api/server/services/Endpoints/agents/"
 docker build --platform linux/amd64 --pull=false -f "$example_dir/Dockerfile.approval" \
-  -t librechat-prompt-airlock:v0.8.9-personal-build "$source_dir"
+  -t librechat-prompt-airlock:v0.8.9-alpine3.25.0-build "$source_dir"
 docker build --platform linux/amd64 --pull=false -f "$example_dir/Dockerfile.personal-runtime" \
-  --build-arg PA_LIBRECHAT_BUILD_IMAGE=librechat-prompt-airlock:v0.8.9-personal-build \
-  -t librechat-prompt-airlock:v0.8.9-personal "$example_dir"
+  --build-arg PA_LIBRECHAT_BUILD_IMAGE=librechat-prompt-airlock:v0.8.9-alpine3.25.0-build \
+  -t librechat-prompt-airlock:v0.8.9-alpine3.25.0 "$example_dir"
 ```
 
 소스, Node, uv, npm 잠금 파일과 Alpine 패키지 고정값은 [빌드 입력](../examples/librechat/README.md#고정-소스와-빌드)에 있습니다.
@@ -57,8 +57,8 @@ docker build --platform linux/amd64 --pull=false -f "$example_dir/Dockerfile.per
 
    | 항목 | 설정 |
    |---|---|
-   | `PA_PERSONAL_LIBRECHAT_IMAGE` | 기본값은 `librechat-prompt-airlock:v0.8.9-personal`입니다. 운영에는 승인된 레지스트리 이미지의 `저장소@sha256:…`를 사용합니다. |
-   | Gateway 이미지 | 로컬은 `prompt-airlock-gateway:latest`입니다. 레지스트리를 쓸 때는 [이미지 덮어쓰기](../deploy/librechat/README.md#고정-이미지로-실행)를 적용하고 `PA_GATEWAY_IMAGE_REPO`로 두 Gateway에 같은 저장소를 지정합니다. |
+   | `PA_PERSONAL_LIBRECHAT_IMAGE` | 기본값은 `librechat-prompt-airlock:v0.8.9-alpine3.25.0`입니다. 운영에는 승인된 레지스트리 이미지의 `저장소@sha256:…`를 사용합니다. |
+   | Gateway 이미지 | 로컬은 `prompt-airlock-gateway:latest`입니다. Docker Hub 이미지를 쓰는 경우 [이미지 덮어쓰기](../deploy/librechat/README.md#고정-이미지로-실행)를 적용하고 `PA_GATEWAY_IMAGE_REPO=pjjpjj111/prompt-airlock`을 지정합니다. 모델 폴더는 두 Gateway에 읽기 전용으로 마운트합니다. |
    | `PA_PERSONAL_APP_INPUT` | [프로필](../examples/librechat/personal-profiles.example.json)을 `profiles.json`으로 복사합니다. `gateway.token`, `broker.token`, `broker.key`, `broker.pem`은 UID 1000이 읽을 수 있게 보호합니다. 인증서에는 `127.0.0.1` SAN이 필요합니다. |
    | `PA_PERSONAL_GATEWAY_INPUT` | [설정 예제](../examples/librechat/personal-gateway.example.json)를 채웁니다. `broker.token` 값은 제공자 자격 파일에 보호 저장하고 `gateway.token`의 SHA-256은 두 Gateway에 등록합니다. |
    | `PROMPT_AIRLOCK_TOKEN` | 값은 `unused`입니다. 앱은 마운트한 `gateway.token`을 읽습니다. |
@@ -70,6 +70,20 @@ cd deploy/librechat
 docker compose -p librechat-local -f compose.yaml -f compose.personal.yaml config --quiet
 docker compose -p librechat-local -f compose.yaml -f compose.personal.yaml up --no-build --pull never -d
 docker compose -p librechat-local -f compose.yaml -f compose.personal.yaml ps
+```
+
+Docker Hub 이미지로 개인 키 연결까지 운영할 때는 기본 Gateway와 개인 Gateway 모두 같은 모델 폴더가 필요합니다. `compose.image.yaml`을 포함하고, 적용하는 Compose 파일 중 마지막에 아래와 같은 개인 Gateway 전용 덧씌우기를 둡니다.
+
+```yaml
+services:
+  gateway-personal:
+    volumes:
+      - type: bind
+        source: ${PA_GATEWAY_MODEL_DIR:?set the approved model directory}
+        target: /opt/prompt-airlock/share/models
+        read_only: true
+        bind:
+          create_host_path: false
 ```
 
 중앙 모델을 여러 개 제공하려면 [중앙 모델 목록](central-model-routing.md#모델-목록과-갱신)을 만든 뒤 앱에 부모 폴더를 읽기 전용으로 연결합니다. `PROMPT_AIRLOCK_MODEL_ROUTES_FILE`을 그 컨테이너의 `models.json` 경로로 지정합니다. 중앙 모델 변경과 개인 키 등록은 각자 따로 적용됩니다.

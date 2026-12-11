@@ -1,6 +1,6 @@
 # LibreChat 로컬 배포
 
-이 선택 경로는 고정 digest의 공식 LibreChat v0.8.9 prerelease 이미지, MongoDB 8.0.20 이미지와 Gateway 런타임 이미지를 사용합니다. Compose는 `gateway`, `api`, `mongodb`를 시작하며 Meilisearch, RAG API와 검색·공유 서비스는 실행하지 않습니다. Gateway 이미지를 만들기 전에 현재 OS의 검증된 빌드 결과를 `deploy/gateway/dist/`로 패키징합니다.
+이 선택 경로는 고정 digest의 공식 LibreChat v0.8.9 prerelease 이미지, MongoDB 8.0.40 이미지와 Gateway 런타임 이미지를 사용합니다. Compose는 `gateway`, `api`, `mongodb`를 시작하며 Meilisearch, RAG API와 검색·공유 서비스는 실행하지 않습니다. Gateway 이미지를 만들기 전에 현재 OS의 검증된 빌드 결과를 `deploy/gateway/dist/`로 패키징합니다.
 
 기본 Compose는 공식 LibreChat과 MongoDB 이미지의 인덱스 digest를 고정합니다. LibreChat 설정 스키마는 이미지의 `CONFIG_VERSION`과 같은 `1.3.19`입니다. 운영자가 공식 레지스트리에서 두 이미지를 직접 받습니다. [이미지 참조](compose.yaml)
 
@@ -85,20 +85,50 @@ docker compose --project-name librechat-local down
 
 ## 고정 이미지로 실행
 
-[compose.image.yaml](compose.image.yaml)은 로컬 빌드를 끄고 레지스트리의 Prompt Airlock `:latest`를 사용합니다. LibreChat과 MongoDB는 Compose에 적힌 버전과 digest를 유지합니다.
+[compose.image.yaml](compose.image.yaml)은 Docker Hub의 `pjjpjj111/prompt-airlock:latest`를 받습니다. 이 Gateway 이미지의 탐지 모델은 호스트 폴더에서 읽기 전용으로 연결합니다. LibreChat과 MongoDB는 [compose.yaml](compose.yaml)에 적힌 버전과 digest를 그대로 받습니다.
 
-1. [로컬 시작](#로컬-시작)에 나온 인증서, 출처 토큰, 실행 설정을 준비합니다.
-2. `.env`의 `PA_GATEWAY_IMAGE_REPO`에 승인된 레지스트리 저장소 이름을 태그 없이 적습니다. 비공개 레지스트리는 호스트에서 읽기 권한으로 로그인합니다.
-3. 아래 명령으로 이미지를 받습니다. `latest`가 가리키는 이미지가 바뀔 수 있어, 업데이트할 때마다 digest를 기록하고 직전 이미지를 복구용으로 보관합니다.
+현재 Gateway는 제품 버전 `0.1.0`, 플랫폼 `linux/amd64`입니다. 게시 digest는 `sha256:36a1121873490157c8d3f8bb12022c8b1a8371ef67587aaa43de2d5d9eca5d02`입니다.
+
+1. 호스트에서 [로컬 시작](#로컬-시작)의 `.env`, 출처 토큰, 인증서와 Gateway 설정을 준비합니다. 첫 계정을 만드는 동안만 `ALLOW_REGISTRATION=true`로 설정합니다. `PA_GATEWAY_MODEL_DIR`에는 검증된 Linux 설치 묶음의 `share/models` 폴더 절대 경로를 적습니다. 이 폴더 안의 `ner/`에 `model.onnx`, `config.json`, `tokenizer.json`이 있어야 합니다.
+2. `deploy/librechat/`에서 Compose 설정을 확인하고 이미지를 받습니다. 기동 전에 `latest`의 digest를 확인하고 이전 이미지를 복구용으로 보관합니다.
 
 ```bash
-docker compose -p librechat-local -f compose.yaml -f compose.image.yaml config --quiet
-docker compose -p librechat-local -f compose.yaml -f compose.image.yaml pull
-docker compose -p librechat-local -f compose.yaml -f compose.image.yaml up --no-build --pull never -d
-docker compose -p librechat-local -f compose.yaml -f compose.image.yaml ps
+compose=(docker compose -p librechat-local -f compose.yaml -f compose.image.yaml)
+"${compose[@]}" config --quiet
+"${compose[@]}" pull
+docker image inspect pjjpjj111/prompt-airlock:latest --format '{{json .RepoDigests}}'
 ```
 
-Gateway digest는 `docker image inspect 저장소:latest --format '{{json .RepoDigests}}'`로 확인합니다. YAML 설정을 쓴다면 두 Compose 파일 뒤에 `-f gateway.settings.yaml`을 추가합니다. 종료할 때도 같은 파일과 프로젝트 이름을 사용합니다.
+다른 레지스트리를 쓸 때는 `PA_GATEWAY_IMAGE_REPO`에 저장소 이름을 태그 없이 적고 마지막 명령의 저장소도 맞춥니다. YAML 설정을 쓴다면 먼저 `node render-gateway-config.mjs`를 실행하고 `compose` 배열 끝에 `-f gateway.settings.yaml`을 추가합니다.
+
+3. 검수한 digest와 일치하면 기동합니다. 같은 호스트의 `http://127.0.0.1:3080`에서 가입과 로그인이 가능합니다. 신규 DB의 첫 가입 계정이 관리자가 됩니다. 이메일과 암호는 가입 화면에서 정하고, 이후 로그인에서도 같은 값을 씁니다.
+
+```bash
+"${compose[@]}" up --no-build --pull never -d
+"${compose[@]}" ps
+```
+
+4. 첫 계정이 만들어지면 `.env`에서 `ALLOW_REGISTRATION=false`로 되돌립니다. 이후 사용자는 관리자가 CLI로 추가합니다. 암호는 명령줄 인자 대신 프롬프트에 입력합니다. MongoDB 암호, 출처 토큰, 제공자 키는 앱 로그인 암호와 별도로 관리합니다.
+
+```bash
+"${compose[@]}" up --no-deps --force-recreate --pull never -d api
+"${compose[@]}" exec api npm run create-user -- presenter@example.test "Presenter" presenter
+# 필요한 경우 기존 사용자 암호를 재설정합니다.
+"${compose[@]}" exec api npm run reset-password
+```
+
+재시작과 종료에도 같은 Compose 파일, 프로젝트 이름을 씁니다. 계정과 대화 볼륨을 보관하려면 `"${compose[@]}" down`으로 종료합니다.
+
+## 이미지 버전 규칙
+
+| 대상 | 규칙 |
+|---|---|
+| Prompt Airlock Gateway | Docker Hub에서는 `:latest`를 사용합니다. 배포 기록에 [CMake 제품 버전](../../CMakeLists.txt), 소스 커밋 SHA, 이미지 digest를 남깁니다. |
+| 제품 버전 | `MAJOR.MINOR.PATCH`를 사용합니다. 호환성이 깨지는 변경은 MAJOR, 호환 기능 추가는 MINOR, 버그와 보안 수정은 PATCH를 올립니다. CMake, Vault, 패키지 버전 일치를 CI에서 확인합니다. |
+| 외부 이미지 | LibreChat, MongoDB, Node, Debian, uv는 버전과 SHA-256 digest를 고정합니다. Alpine 같은 OS 기반은 빌드할 때 공식 최신 안정판을 확인합니다. 공식 앱이 내장한 OS는 그 앱 이미지의 digest로 고정합니다. |
+| 변경과 복구 | 외부 이미지나 패키지 업데이트는 고정값, 검사 결과, 재기동 결과를 함께 검토합니다. 이전 배포에는 `저장소@sha256:…`를 사용해 같은 이미지를 되찾습니다. |
+
+Gateway 공개 후보는 `docker build --target model-mount -f deploy/gateway/Dockerfile .`로 만듭니다. 배포 기록의 digest를 GitHub Actions의 `Build` 수동 실행에 입력하면 공개 `:latest`를 익명으로 pull하고 digest, 기본 UID, 모델 파일이 없는 레이어를 검사합니다. 이 검증은 Docker Hub 쓰기 자격 증명을 사용하지 않습니다.
 
 ## 배포 전 확인
 
