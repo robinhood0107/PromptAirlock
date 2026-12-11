@@ -70,6 +70,8 @@ PA_DATA_ROOT/
 
 4. `Deploy the stack`을 누릅니다. `gateway-volumes`, `gateway-config`, `gateway-models`는 `Exited (0)`, `gateway-credential`, Gateway와 MongoDB는 `healthy`, LibreChat `api`는 `running`이면 정상입니다. 제공자 모델이나 자격을 바꿀 때는 환경변수를 수정하고 `Update the stack`을 실행합니다. [Portainer 스택 등록](https://docs.portainer.io/user/docker/stacks/add)
 
+Gateway가 수신을 시작했어도 상태 검사에서 모델과 Vault를 확인하는 시간이 걸립니다. Gateway의 검사 제한은 20초입니다. 이전 Compose에서 `Health check exceeded timeout (5s)`가 반복되면 단일 스택 파일을 갱신합니다.
+
 ## 3. 접속하고 첫 계정을 만듭니다
 
 | 접속 방법 | 설정 |
