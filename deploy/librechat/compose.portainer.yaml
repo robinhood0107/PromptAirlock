@@ -21,7 +21,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
       MONGO_URI: mongodb://librechat:${MONGO_APP_PASSWORD:?set MONGO_APP_PASSWORD}@127.0.0.1:27017/LibreChat?authSource=LibreChat
       NODE_ENV: production
-      NODE_EXTRA_CA_CERTS: /run/librechat/gateway-ca.pem
+      NODE_EXTRA_CA_CERTS: /run/librechat/trust/ca.pem
       PORT: "3080"
       PROMPT_AIRLOCK_TOKEN: ${PROMPT_AIRLOCK_TOKEN:?set PROMPT_AIRLOCK_TOKEN}
       RUM_ENABLED: "false"
@@ -31,8 +31,8 @@ services:
         target: /app/librechat.yaml
     volumes:
       - type: bind
-        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/gateway-input/certs/ca.pem
-        target: /run/librechat/gateway-ca.pem
+        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/app-trust
+        target: /run/librechat/trust
         read_only: true
         bind:
           create_host_path: false
@@ -83,6 +83,8 @@ services:
       gateway-config:
         condition: service_completed_successfully
         restart: true
+      gateway-models:
+        condition: service_completed_successfully
     environment:
       PA_GATEWAY_MANAGED_CONFIG: "1"
     volumes:
@@ -115,9 +117,10 @@ services:
       retries: 4
       start_period: 30s
 
-  # 인라인 설정은 초기화 컨테이너에서 파일로 저장합니다. Gateway는 읽기 전용으로 실행합니다.
+  # 설정과 로컬 TLS 자료를 먼저 준비한 뒤, Gateway를 읽기 전용으로 실행합니다.
   gateway-config:
-    image: pjjpjj111/prompt-airlock:latest
+    image: mongo:8.0.40@sha256:a41c17abd625b1417858c7c316906cf295f219a8d2fa19340b96be04b3233908
+    user: "1000:1000"
     network_mode: none
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -125,10 +128,38 @@ services:
     command:
       - |
         umask 077
+        mkdir -p /seed/certs
+        if [ -f /existing/.runtime-seeded ]; then
+          app_ca=/existing/certs/ca.pem
+        else
+          if [ ! -e /seed/certs/server.pem ] && [ ! -e /seed/certs/server.key ] && [ ! -e /seed/certs/ca.pem ]; then
+            cert_stage=$$(mktemp -d /seed/.tls.XXXXXX)
+            trap 'rm -f "$$cert_stage/server.pem" "$$cert_stage/server.key"; rmdir "$$cert_stage"' EXIT
+            openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+              -subj /CN=prompt-airlock -addext subjectAltName=IP:127.0.0.1 \
+              -keyout "$$cert_stage/server.key" -out "$$cert_stage/server.pem" 2>/dev/null
+            if ! { install -m 0600 "$$cert_stage/server.key" /seed/certs/server.key &&
+                   install -m 0644 "$$cert_stage/server.pem" /seed/certs/server.pem &&
+                   install -m 0644 "$$cert_stage/server.pem" /seed/certs/ca.pem; }; then
+              rm -f /seed/certs/server.key /seed/certs/server.pem /seed/certs/ca.pem
+              exit 1
+            fi
+          fi
+          test -s /seed/certs/server.pem
+          test -s /seed/certs/server.key
+          test -s /seed/secrets/provider.bin
+          app_ca=/seed/certs/ca.pem
+        fi
+        test -s "$$app_ca"
+        if [ ! -e /seed/certs/provider-ca.pem ]; then
+          install -m 0644 /etc/ssl/certs/ca-certificates.crt /seed/certs/provider-ca.pem
+        fi
+        install -m 0644 "$$app_ca" /app-trust/ca.pem
         staged=$$(mktemp /seed/.config.XXXXXX)
-        trap 'rm -f "$$staged"' EXIT
-        install -m 0600 /staged/gateway.json "$$staged"
-        mv -f "$$staged" /seed/config.json
+        if ! { install -m 0600 /staged/gateway.json "$$staged" && mv -f "$$staged" /seed/config.json; }; then
+          rm -f "$$staged"
+          exit 1
+        fi
     configs:
       - source: gateway_config
         target: /staged/gateway.json
@@ -136,6 +167,61 @@ services:
       - type: bind
         source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/gateway-input
         target: /seed
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/gateway-runtime
+        target: /existing
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/app-trust
+        target: /app-trust
+        bind:
+          create_host_path: false
+
+  # 원본 배포처에서 받을 때도 빌드와 동일한 고정 커밋과 해시를 검사합니다.
+  gateway-models:
+    image: ${PA_LIBRECHAT_REPO:?set the LibreChat repository from compose.yaml}:v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PA_FETCH_MODELS: ${PA_FETCH_MODELS:-false}
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        verify_models() (
+          cd "$$1" && sha256sum -c - >/dev/null 2>&1 <<'MODEL_HASHES'
+        7794bdaa2daaa524d1e7f5e4f80e6b62c6fe3bf36d7a9175f4cd4c011837ddc3  model.onnx
+        9bc85a2412ae3694bffac69cb152a9aafd59fd0357e540a343fa9daa62099c38  tokenizer.json
+        65b1c2e17c4eb6d4f5be29e4374784a03c7b886229af948757e55f3b79444a23  config.json
+        MODEL_HASHES
+        )
+        if [ -d /models/ner ] && verify_models /models/ner; then
+          exit 0
+        fi
+        if [ "$$PA_FETCH_MODELS" != true ]; then
+          echo 'Provide the approved models in models/ner or enable PA_FETCH_MODELS.' >&2
+          exit 1
+        fi
+        staged=$$(mktemp -d /models/.ner.XXXXXX)
+        trap 'rm -f "$$staged/model.onnx" "$$staged/tokenizer.json" "$$staged/config.json"; rmdir "$$staged"' EXIT
+        origin=https://huggingface.co/atonlee/koelectra-ko-pii-ner/resolve/1e75c01e707232401883cf364151bbe2e560c708
+        wget -q -T 60 -O "$$staged/model.onnx" "$$origin/onnx/model.onnx"
+        wget -q -T 60 -O "$$staged/tokenizer.json" "$$origin/tokenizer.json"
+        wget -q -T 60 -O "$$staged/config.json" "$$origin/config.json"
+        verify_models "$$staged"
+        mkdir -p /models/ner
+        for name in model.onnx tokenizer.json config.json; do
+          mv -f "$$staged/$$name" "/models/ner/$$name"
+        done
+    volumes:
+      - type: bind
+        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/models
+        target: /models
         bind:
           create_host_path: false
 

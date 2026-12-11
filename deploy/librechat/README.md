@@ -10,32 +10,31 @@ Linux amd64의 Docker Standalone 환경에서 [compose.portainer.yaml](compose.p
 
 ### 1. NAS 볼륨 준비
 
-`PA_DATA_ROOT`를 NAS의 Docker 호스트 절대 경로로 지정합니다. Docker는 아래의 기존 경로를 마운트합니다.
+`PA_DATA_ROOT`를 NAS의 Docker 호스트 절대 경로로 지정합니다. 아래 폴더를 만들고 `provider.bin`을 준비합니다. 초기화 컨테이너가 Gateway 설정, 루프백 TLS 인증서와 공개 CA 묶음을 첫 실행에 채웁니다.
+
+```sh
+root=/srv/prompt-airlock
+mkdir -p "$root/models" "$root/app-trust" "$root/gateway-input/secrets" \
+  "$root/gateway-runtime" "$root/gateway-audit" "$root/mongo" "$root/uploads"
+```
 
 ```text
 PA_DATA_ROOT/
-  models/ner/
-    model.onnx
-    config.json
-    tokenizer.json
-  gateway-input/
-    certs/
-      ca.pem
-      server.pem
-      server.key
-      provider-ca.pem
-    secrets/provider.bin
+  models/
+  app-trust/
+  gateway-input/secrets/
+    provider.bin
   gateway-runtime/
   gateway-audit/
   mongo/
   uploads/
 ```
 
-- `models/`에는 승인된 Linux 설치 묶음의 `share/models/` 내용을 넣습니다.
-- `server.pem`과 `server.key`는 Gateway 인증서와 개인키입니다. 인증서의 SAN에는 `IP:127.0.0.1`이 필요합니다. LibreChat은 `ca.pem`으로 이 인증서를 검증합니다.
-- `provider-ca.pem`에는 외부 제공자 서버를 검증할 CA를 둡니다. 공개 CA를 쓰는 제공자는 호스트의 신뢰하는 CA 묶음을 사용할 수 있습니다.
+- 승인된 모델을 원본 배포처에서 받으려면 `PA_FETCH_MODELS=true`를 지정합니다. 초기화 컨테이너가 고정 커밋에서 모델, 토크나이저, 설정을 받아 SHA-256을 확인한 뒤 `models/ner/`에 저장합니다. 오프라인 또는 기존 묶음을 사용하는 환경은 승인된 설치 묶음의 `share/models/` 내용을 `models/`에 넣습니다. 배포 Gateway 이미지에는 모델 파일이 포함되지 않습니다.
 - `provider.bin`은 외부 제공자 API 키 또는 액세스 토큰을 `prompt-airlock protect-credential`로 저장한 파일입니다. [제공자 자격 관리](../../docs/provider-credential-operations.md)
-- 새 스택의 `gateway-runtime/`, `gateway-audit/`, `mongo/`, `uploads/`는 빈 디렉터리로 만듭니다. 실행하면 Gateway 런타임, 감사 로그, DB, 첨부가 각 디렉터리에 저장됩니다. 초기화 컨테이너는 `gateway-input/`에 `config.json`을 쓰고 종료합니다. Gateway는 UID 1000으로 입력을 읽고 런타임과 감사 폴더에 씁니다. LibreChat도 UID 1000으로 업로드 폴더에 씁니다. MongoDB의 데이터 폴더는 공식 이미지가 초기화합니다. 게이트웨이 키와 자격 파일의 권한은 `0600`으로 제한합니다.
+- Vertex 서비스 계정 JSON은 별도 토큰 발급 환경에 둡니다. 이 스택에는 발급된 액세스 토큰을 `provider.bin`으로 넣고 유효기간에 맞춰 갱신합니다. [토큰 갱신 절차](../../docs/provider-credential-operations.md)
+- 지정한 인증서를 쓰는 환경은 `gateway-input/certs/`에 `server.pem`, `server.key`, `ca.pem`을 함께 둡니다. SAN에는 `IP:127.0.0.1`이 필요합니다. 사설 CA로 서명된 외부 제공자에는 같은 폴더에 `provider-ca.pem`을 둡니다. 초기화 과정은 기존 인증서 세트를 보존하고 LibreChat에 공개 CA만 전달합니다.
+- 새 스택의 `app-trust/`, `gateway-runtime/`, `gateway-audit/`, `mongo/`, `uploads/`는 빈 폴더로 준비합니다. UID 1000이 `gateway-input/`, `app-trust/`, `gateway-runtime/`, `gateway-audit/`, `uploads/`에 쓸 수 있어야 합니다. 자동 다운로드를 쓰면 `models/`도 UID 1000이 쓸 수 있게 준비합니다. MongoDB 데이터 폴더는 공식 이미지가 초기화합니다. 게이트웨이 키와 자격 파일의 권한은 `0600`으로 제한합니다.
 
 ### 2. 환경변수와 스택 등록
 
@@ -45,6 +44,7 @@ Portainer에서 Docker 호스트를 선택하고 Stacks → Add stack → Web ed
 |---|---|
 | `PA_DATA_ROOT` | 1단계에서 만든 NAS 호스트 디렉터리의 절대 경로 |
 | `PA_LIBRECHAT_REPO` | [기본 Compose](compose.yaml)의 `api.image` 값에서 버전과 digest 앞의 저장소 부분. 단일 스택이 v0.8.9와 digest를 붙입니다. |
+| `PA_FETCH_MODELS` | 승인된 원본 모델을 자동으로 받으려면 `true` |
 | `PA_PROVIDER_URL`, `PA_PROVIDER_MODEL` | 승인된 제공자의 HTTPS API 주소 전체와 해당 모델 ID |
 | `PA_PROVIDER_PROTOCOL`, `PA_PROVIDER_CREDENTIAL_MODE` | Chat Completions 호환 연결은 `chat_completions`, `bearer`. Generate Content 연결은 `generate_content`와 키 방식에 맞는 `bearer` 또는 `api_key_header` |
 | `PROMPT_AIRLOCK_TOKEN`, `PA_ORIGIN_TOKEN_SHA256` | `docker run --rm --network none pjjpjj111/prompt-airlock:latest issue-token librechat`에서 같은 실행으로 받은 토큰 원문과 SHA-256 |

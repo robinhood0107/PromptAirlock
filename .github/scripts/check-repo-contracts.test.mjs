@@ -33,6 +33,17 @@ test('Portainer 스택은 각 볼륨에 바인드 유형을 명시한다', () =>
   assert.doesNotMatch(stack, /^\s*(?:-\s+)?<<:/m);
   const volumeBlocks = stack.matchAll(/^    volumes:\r?\n((?:^ {6,}[^\r\n]+\r?\n)+)/gm);
   const entries = [...volumeBlocks].flatMap(([, block]) => [...block.matchAll(/^      - (.+)$/gm)]);
-  assert.equal(entries.length, 8);
+  assert.equal(entries.length, 11);
   for (const [, entry] of entries) assert.equal(entry, 'type: bind');
+});
+
+test('Portainer 모델 가져오기는 빌드와 동일한 커밋과 해시를 사용한다', () => {
+  const stack = readFileSync(new URL('../../deploy/librechat/compose.portainer.yaml', import.meta.url), 'utf8');
+  const cmake = readFileSync(new URL('../../cmake/NerModel.cmake', import.meta.url), 'utf8');
+  const commit = cmake.match(/set\(PA_NER_COMMIT ([a-f0-9]{40})\)/)?.[1];
+  const files = [...cmake.matchAll(/^\s*"([^|]+)\|[^|]+\|([a-f0-9]{64})"/gm)];
+  assert.ok(commit);
+  assert.ok(stack.includes('/resolve/' + commit));
+  assert.equal(files.length, 3);
+  for (const [, name, digest] of files) assert.ok(stack.includes(digest + '  ' + name));
 });
