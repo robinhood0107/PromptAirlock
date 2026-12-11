@@ -21,7 +21,13 @@ services:
     image: ${PA_MONGO_IMAGE:-mongo:8.0.40}
     restart: unless-stopped
     network_mode: host
-    entrypoint: [/bin/sh, /assets/mongo.sh]
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        chown mongodb /data/db && chmod u+rwx /data/db &&
+          gosu mongodb /bin/sh -ec 'test -r /data/db && test -w /data/db && test -x /data/db' ||
+          { echo 'mongodb: cannot access /data/db as the mongodb user. Check the NAS mongo folder and its ACL.' >&2; exit 1; }
+        exec /bin/sh /assets/mongo.sh
     depends_on:
       gateway-config: {condition: service_completed_successfully}
     healthcheck:

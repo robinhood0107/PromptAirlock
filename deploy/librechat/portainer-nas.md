@@ -75,6 +75,8 @@ LibreChat은 DB와 내부 TLS 인증서 준비가 끝나면 시작합니다. 모
 
 MongoDB는 시작 시 복구에 60초의 유예를 두고 로컬 `ping`을 검사합니다. 검사 한 번의 제한은 기본 30초이며 Portainer의 `PA_MONGO_HEALTH_TIMEOUT`으로 조정합니다. 실패 기록만 보려면 NAS에서 `docker inspect --format '{{json .State.Health}}' 스택이름-mongodb-1`을 실행합니다. 전체 Inspect 출력에는 DB 비밀번호가 들어 있습니다.
 
+MongoDB는 기동 전에 `mongo` 폴더의 소유자 권한을 맞추고 실제 DB 계정으로 접근을 확인합니다. `mongodb: cannot access /data/db`가 나오면 NAS에서 `mongo` 폴더의 마운트와 쓰기 권한을 확인합니다. 같은 스택을 갱신할 때는 기존 `PA_DATA_ROOT`와 DB 폴더를 그대로 사용합니다.
+
 `gateway-volumes`는 NAS에 연결한 앱 폴더의 소유자에게 쓰기와 탐색 권한을 부여합니다. 이 단계에서 권한 오류가 나거나 `gateway-tls`가 여전히 `gateway-input` 또는 `app-trust`에 쓸 수 없다고 표시하면 Portainer의 해당 컨테이너 로그를 확인합니다. NAS 공유 폴더의 ACL이 쓰기를 막는다면 표시된 폴더에서 앱 UID 1000의 권한을 확인합니다.
 
 첫 실행 도중 자동 인증서의 CA만 빠진 경우에는 인증서와 키를 검증해 원래 CA를 복구합니다. 초기화가 끝난 볼륨이나 자체 인증서가 손상된 경우에는 원본 파일을 백업에서 복원한 뒤 스택을 갱신합니다.
