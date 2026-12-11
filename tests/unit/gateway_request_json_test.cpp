@@ -45,6 +45,16 @@ TEST(GatewayRequestJson, ReadsAllowedFields) {
     EXPECT_EQ(parsed->params.response_format, core::ResponseFormat::JsonObject);
 }
 
+TEST(GatewayRequestJson, KeepsOnlyFixedShapeBrokerReferences) {
+    const auto reference = "pa-" + std::string(32, 'a');
+    for (const auto& name : {reference, "pc-" + std::string(32, 'a'), "pa-" + std::string(32, 'z')}) {
+        const auto parsed = gw::parse_request(R"({"messages":[{"role":"user","content":"test"}],"model":")" +
+                                              name + R"("})");
+        ASSERT_TRUE(parsed);
+        EXPECT_EQ(parsed->broker_route, name == reference ? reference : "");
+    }
+}
+
 TEST(GatewayRequestJson, StopMayBeSingleString) {
     const auto parsed = gw::parse_request(R"({"messages":[{"role":"user","content":"a"}],"stop":"끝"})");
     ASSERT_TRUE(parsed.has_value());

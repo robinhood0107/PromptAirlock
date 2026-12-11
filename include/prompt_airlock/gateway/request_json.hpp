@@ -32,6 +32,7 @@ struct ParsedRequest {
     core::PromptDocument document;
     core::RequestParamsInput params;
     std::vector<FilePart> files;
+    std::string broker_route{};
 };
 
 // 사유 코드: 문법·UTF-8·깊이 오류는 InvalidText, 허용 밖 키·중복 키·모양이 다른 값은 FieldNotAllowed,

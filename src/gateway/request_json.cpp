@@ -113,6 +113,7 @@ public:
     core::PromptDocumentBuilder builder;
     core::RequestParamsInput params;
     std::vector<FilePart> files;
+    std::string broker_route;
 
     bool null() { return scalar([](RequestSax& self, const std::string& key) { return self.root_null(key); }); }
     bool boolean(bool value) {
@@ -155,7 +156,12 @@ public:
         switch (top.frame) {
             case Frame::Root:
                 if (top.key == "model") {
-                    return true;  // 받기만 하고 provider 에는 고정 별칭을 보낸다
+                    // 고정 형식 참조만 보관한다. 일반 연결은 여전히 설정의 모델을 사용한다.
+                    if (value.size() == 35 && value.starts_with("pa-") &&
+                        value.find_first_not_of("0123456789abcdef", 3) == std::string::npos) {
+                        broker_route = value;
+                    }
+                    return true;
                 }
                 if (top.key == "stop") {
                     if (!count_text(value.size())) return false;
@@ -432,7 +438,7 @@ std::expected<ParsedRequest, core::Rejection> parse_request(std::string_view bod
     if (!document) {
         return std::unexpected(core::Rejection::from_error(document.error()));
     }
-    return ParsedRequest{std::move(*document), sax.params, std::move(sax.files)};
+    return ParsedRequest{std::move(*document), sax.params, std::move(sax.files), std::move(sax.broker_route)};
 }
 
 }  // namespace prompt_airlock::gateway
