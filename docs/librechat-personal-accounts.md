@@ -4,12 +4,9 @@
 
 ## 사용자
 
-1. LibreChat에 로그인합니다.
-2. 중앙 모델을 쓰려면 모델 메뉴에서 `Prompt Airlock Approval`을 엽니다. 개인 키 입력 없이 바로 시작합니다.
-3. 개인 모델을 쓰려면 모델 메뉴에서 Personal 항목 옆의 `Set API Key`를 누르고 키를 저장합니다. 설정 → API 키에서도 등록할 수 있습니다.
-4. 브라우저를 새로고침합니다. 모델 메뉴에서 같은 Personal 항목을 열고 모델을 고릅니다.
-5. 새 대화에서 합성 질문을 보냅니다. 목록은 제공자가 돌려준 항목 중 운영자가 허용한 모델을 표시합니다.
-6. 키를 교체하거나 지우려면 설정 → API 키의 같은 행을 엽니다. 이전 키로 대기하던 전송은 취소됩니다.
+1. 로그인합니다. 중앙 모델은 모델 메뉴의 `Prompt Airlock Approval`에 있습니다.
+2. 개인 모델을 쓸 때는 Personal 항목 옆의 `Set API Key`에서 키를 저장합니다. 새로고침하면 같은 항목에 운영자가 허용한 모델만 표시됩니다.
+3. 합성 질문으로 응답을 확인합니다. 키를 바꾸거나 지우는 메뉴는 설정 → API 키입니다. 이전 키로 대기하던 요청은 취소됩니다.
 
 | 개인 연결 항목 | 목록과 자격 |
 |---|---|
@@ -41,25 +38,32 @@ docker compose exec api npm run reset-password
 
 기본 [LibreChat Compose](../deploy/librechat/README.md)의 MongoDB와 중앙 Gateway를 유지합니다. [개인 키 구성을 추가하는 Compose](../deploy/librechat/compose.personal.yaml)는 개인 Gateway를 하나 추가합니다. 개발과 합성 검수에서 사용한 단일 설치의 로컬 계정을 기준으로 합니다. 테넌트 분리, SSO 계정의 수명 관리와 여러 앱 프로세스의 운영 검증은 별도입니다.
 
-1. 고정 LibreChat 소스를 [기존 승인 이미지 절차](../examples/librechat/README.md)에서 준비합니다. `approval.patch`를 적용한 직후 아래 명령을 실행합니다.
+1. LibreChat v0.8.9 소스를 준비하고 `approval.patch`를 적용합니다. 그다음 아래 명령으로 개인 키용 이미지를 만듭니다. [소스 준비와 승인 패치](../examples/librechat/README.md)
 
 ```bash
 git -C "$source_dir" -c core.autocrlf=false apply --check --whitespace=error "$example_dir/personal.patch"
 git -C "$source_dir" -c core.autocrlf=false apply --whitespace=error "$example_dir/personal.patch"
 cp "$example_dir/personal-provider.cjs" "$source_dir/api/server/services/Endpoints/agents/"
 docker build --platform linux/amd64 --pull=false -f "$example_dir/Dockerfile.approval" \
-  -t librechat-prompt-airlock:personal-build "$source_dir"
+  -t librechat-prompt-airlock:v0.8.9-personal-build "$source_dir"
 docker build --platform linux/amd64 --pull=false -f "$example_dir/Dockerfile.personal-runtime" \
-  --build-arg PA_LIBRECHAT_BUILD_IMAGE=librechat-prompt-airlock:personal-build \
-  -t librechat-prompt-airlock:personal-local "$example_dir"
+  --build-arg PA_LIBRECHAT_BUILD_IMAGE=librechat-prompt-airlock:v0.8.9-personal-build \
+  -t librechat-prompt-airlock:v0.8.9-personal "$example_dir"
 ```
 
-고정 패키지가 미러에서 사라지면 해당 빌드를 중단합니다. 운영에서는 출처와 버전을 검증한 동일 입력이나 다시 검증한 이미지 digest를 사용합니다.
+소스, Node, uv, npm 잠금 파일과 Alpine 패키지 고정값은 [빌드 입력](../examples/librechat/README.md#고정-소스와-빌드)에 있습니다.
 
-2. `.env`에는 `PA_PERSONAL_LIBRECHAT_IMAGE`, `PA_PERSONAL_GATEWAY_IMAGE`, `PA_PERSONAL_APP_INPUT`, `PA_PERSONAL_GATEWAY_INPUT`을 설정합니다. 운영 이미지는 검증한 digest로 고정합니다. 파일과 인증서는 소스 저장소와 이미지 빌드 경로 밖에 둡니다.
-3. 앱 입력 폴더에 [프로필 예제](../examples/librechat/personal-profiles.example.json)를 참고해 `profiles.json`을 작성합니다. 등록한 제공자의 공식 HTTPS 주소와 텍스트 생성 가능 모델만 허용합니다. 앱과 Gateway 접속에 쓰는 `gateway.token`, 앱 내부 처리기 전용 `broker.token`, `broker.key`, `broker.pem`은 UID 1000만 읽을 수 있게 보호합니다. 인증서는 `127.0.0.1`의 SAN을 포함하고 연결하는 프로세스가 승인한 CA를 사용합니다.
-4. 개인 Gateway 입력 폴더의 [설정 예제](../examples/librechat/personal-gateway.example.json)를 채웁니다. `broker.token`과 같은 값을 제공자 자격 파일에 보호 저장합니다. `gateway.token`에는 관리자 모델과 개인 Gateway를 호출하는 앱 서버용 출처 토큰을 두고, 각 Gateway에 해당 SHA-256을 등록합니다. 이 추가 구성을 쓰는 배치의 `.env`에서는 `PROMPT_AIRLOCK_TOKEN=unused`로 두고 실제 출처 토큰은 파일에서 읽습니다.
-5. 아래 명령으로 로컬에서 기동하고, 관리자 모델이 개인 키 없이 표시되는지와 합성 계정 두 개의 개인 목록이 섞이지 않는지 확인합니다.
+2. `.env`와 보호된 입력 폴더를 채웁니다.
+
+   | 항목 | 설정 |
+   |---|---|
+   | `PA_PERSONAL_LIBRECHAT_IMAGE` | 기본값은 `librechat-prompt-airlock:v0.8.9-personal`입니다. 운영에는 승인된 레지스트리 이미지의 `저장소@sha256:…`를 사용합니다. |
+   | Gateway 이미지 | 로컬은 `prompt-airlock-gateway:latest`입니다. 레지스트리를 쓸 때는 [이미지 덮어쓰기](../deploy/librechat/README.md#고정-이미지로-실행)를 적용하고 `PA_GATEWAY_IMAGE_REPO`로 두 Gateway에 같은 저장소를 지정합니다. |
+   | `PA_PERSONAL_APP_INPUT` | [프로필](../examples/librechat/personal-profiles.example.json)을 `profiles.json`으로 복사합니다. `gateway.token`, `broker.token`, `broker.key`, `broker.pem`은 UID 1000이 읽을 수 있게 보호합니다. 인증서에는 `127.0.0.1` SAN이 필요합니다. |
+   | `PA_PERSONAL_GATEWAY_INPUT` | [설정 예제](../examples/librechat/personal-gateway.example.json)를 채웁니다. `broker.token` 값은 제공자 자격 파일에 보호 저장하고 `gateway.token`의 SHA-256은 두 Gateway에 등록합니다. |
+   | `PROMPT_AIRLOCK_TOKEN` | 값은 `unused`입니다. 앱은 마운트한 `gateway.token`을 읽습니다. |
+
+3. 아래 명령으로 시작합니다. 합성 계정 두 개에서 개인 키 없이 중앙 모델이 보이고, 개인 목록에는 각 계정의 모델만 표시되면 설정이 맞습니다.
 
 ```bash
 cd deploy/librechat

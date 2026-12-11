@@ -56,7 +56,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/gateway/Dockerfile
-    image: prompt-airlock-gateway:local
+    image: prompt-airlock-gateway:latest
     restart: unless-stopped
     network_mode: host
     cap_drop: [ALL]

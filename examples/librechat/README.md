@@ -9,19 +9,37 @@
 | LibreChat v0.8.9 | d4e85d2205c78413ee27d631d7e3b7313556f21d |
 | 위 커밋의 공식 소스 tar.gz SHA-256 | 619e7c75b203df7e451e186ae9189faa289f3ba846afe4b11fd7a4a4abe1ee08 |
 | 이 디렉터리의 approval.patch SHA-256 | ed6275fdd12062cf5e1b540bed9e7caaf349064fce1421b8750d60a1dc3d3d8b |
-| 이 디렉터리의 Dockerfile.approval SHA-256 | 648165d82be8ccefbf5f90962506ad774c8da83ac788cd2ca7557cb626425b34 |
+| 이 디렉터리의 Dockerfile.approval SHA-256 | db33317bef088108d7fd18d6712d157ce1d2fb2b4a128b4962b6b3805c74105d |
 
-고정 소스 압축 파일의 SHA-256을 확인하고 별도 Linux 빌드 경로에 풉니다. 업스트림의 외부 개발용 심볼릭 링크 `prep-stream-dev-restack`는 제외합니다. 원본 MIT 라이선스 및 고지는 [LICENSE.LibreChat](LICENSE.LibreChat)에 있으며 실제 이미지에도 원본 고지를 포함합니다. 아래의 `example_dir`과 `source_dir`은 각각 이 예제와 압축을 푼 고정 소스의 절대 경로입니다.
+1. 저장소 루트에서 아래 명령을 실행합니다. 소스 압축 파일의 해시를 검증한 뒤 풀고, 외부 개발용 링크 `prep-stream-dev-restack`는 제외합니다.
 
-```sh
-git -C "$source_dir" -c core.autocrlf=false apply --check --whitespace=error "$example_dir/approval.patch"
-git -C "$source_dir" -c core.autocrlf=false apply --whitespace=error "$example_dir/approval.patch"
-docker build --platform linux/amd64 --pull=false \
-  --file "$example_dir/Dockerfile.approval" \
-  --tag librechat-prompt-airlock-approval:0.8.9-local "$source_dir"
-```
+   ```sh
+   example_dir="$PWD/examples/librechat"
+   source_dir="$(mktemp -d)"
+   archive="$source_dir/librechat.tar.gz"
+   curl -fL https://codeload.github.com/danny-avila/LibreChat/tar.gz/d4e85d2205c78413ee27d631d7e3b7313556f21d -o "$archive"
+   printf '%s  %s\n' '619e7c75b203df7e451e186ae9189faa289f3ba846afe4b11fd7a4a4abe1ee08' "$archive" | sha256sum -c - &&
+     tar --exclude='*/prep-stream-dev-restack' --strip-components=1 -xzf "$archive" -C "$source_dir"
+   ```
 
-Dockerfile은 빌드 이미지의 다이제스트와 로컬 검수에서 사용한 패키지 버전을 고정합니다. 별도 태그를 사용하며 공식 기본 이미지는 그대로 사용할 수 있습니다.
+2. 같은 셸에서 승인 패치를 적용합니다. 개인 키까지 쓰는 경우 이 단계 다음에는 [개인 키 이미지 빌드](../../docs/librechat-personal-accounts.md#로컬-compose-구성)로 이어갑니다.
+
+   ```sh
+   git -C "$source_dir" -c core.autocrlf=false apply --check --whitespace=error "$example_dir/approval.patch"
+   git -C "$source_dir" -c core.autocrlf=false apply --whitespace=error "$example_dir/approval.patch"
+   ```
+
+3. 승인 화면만 쓸 경우 아래 명령으로 이미지까지 빌드합니다. 이미지에는 원본 MIT 고지를 포함합니다. [원본 고지](LICENSE.LibreChat)
+
+   ```sh
+   docker build --platform linux/amd64 --pull=false \
+     --file "$example_dir/Dockerfile.approval" \
+     --tag librechat-prompt-airlock-approval:0.8.9-local "$source_dir"
+   ```
+
+Dockerfile은 Node 24.22.3 Alpine 이미지와 uv 0.6.13을 SHA-256으로 고정합니다. Alpine 패키지 17개의 버전을 명시하고 소스의 npm 잠금 파일은 `npm ci`로 적용합니다. 기본 CDN에 고정 OpenSSL 패키지가 없을 때는 [Alpine 공식 미러 목록](https://mirrors.alpinelinux.org/)에 있는 Latigo 미러의 서명된 저장소를 사용합니다.
+
+표준 Dockerfile로 다시 빌드한 개인 키용 Linux amd64 로컬 이미지의 digest는 `sha256:8d6cc5fbbe2447c11cec5ffd23f8d4604502487b180b20a60d1c905f0ff792cf`입니다. 검수에 사용한 이미지의 식별자입니다. 다른 호스트에서 다시 빌드했거나 레지스트리를 사용할 때는 해당 환경에서 확인한 digest를 기록합니다.
 
 ## 연결 설정
 
@@ -49,4 +67,4 @@ Dockerfile은 빌드 이미지의 다이제스트와 로컬 검수에서 사용�
 - **확인 후 보내기**는 앱 서버가 원래 요청을 승인하고 같은 바이트로 한 번 보내는 동작입니다. 다른 세션·턴, 만료된 상태 또는 이미 사용한 확인은 처리하지 않습니다.
 - **정책 차단**에는 승인 선택지가 없습니다. 기존 정상 대화에서 분기한 뒤 별개의 정상 요청을 보낼 수 있습니다.
 
-실제 로컬 검수에서 한국어 PDF·TXT·DOCX·XLSX·HWPX·HWP 첨부, 대기·승인·수정·취소·차단, 다시 열기·분기를 확인했습니다. 일반 앱 API·Responses 경로, 저장 Agent, 도구, 자동 요약·기억, 복수 프로세스와 공유 출처는 이 선택형 예제의 지원 검증 범위 밖입니다. [공통 승인 규격](../../docs/approval-integration.md)과 [검수 기록 #338](https://github.com/robinhood0107/PromptAirlock/issues/338)을 확인하세요.
+로컬에서 한국어 PDF, TXT, DOCX, XLSX, HWPX, HWP 첨부와 승인, 수정, 취소, 차단을 확인했습니다. 대화 다시 열기와 분기도 시험했습니다. 일반 앱 API, Responses, 저장 Agent, 도구, 자동 요약과 기억, 복수 프로세스, 공유 출처는 별도 검증이 필요합니다. [공통 승인 규격](../../docs/approval-integration.md), [검수 기록 #338](https://github.com/robinhood0107/PromptAirlock/issues/338)

@@ -1,6 +1,6 @@
 services:
   api:
-    image: ${PA_PERSONAL_LIBRECHAT_IMAGE:?set the verified LibreChat image}
+    image: ${PA_PERSONAL_LIBRECHAT_IMAGE:-librechat-prompt-airlock:v0.8.9-personal}
     user: "1000:1000"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -21,7 +21,7 @@ services:
       - ../../examples/librechat/librechat.personal.yaml:/app/librechat.yaml:ro
       - ${PA_PERSONAL_APP_INPUT:?set the protected LibreChat input folder}:/run/personal-app:ro
   gateway-personal:
-    image: ${PA_PERSONAL_GATEWAY_IMAGE:?set the verified Gateway image}
+    image: ${PA_GATEWAY_IMAGE_REPO:-prompt-airlock-gateway}:latest
     restart: unless-stopped
     network_mode: host
     cap_drop: [ALL]
