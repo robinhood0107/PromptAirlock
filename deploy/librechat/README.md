@@ -72,3 +72,54 @@ docker compose --project-name librechat-local down
 `-v`를 더하면 이 프로젝트의 DB와 업로드 volume이 지워집니다. 보존할 데이터가 있는 운영 환경에서 사용하지 않습니다. Compose는 외부 제공자, 공개 demo, RAG, 원격 관리, system-wide TLS 또는 network 설정을 추가하지 않습니다.
 
 검증된 범위는 기존 Windows Docker Desktop Linux engine과 같은 호스트의 Ubuntu WSL Gateway를 잇는 로컬 synthetic run입니다. 새 Windows·Ubuntu VM의 설치, 기관 네트워크, storage encryption 설정과 별도 호스트 접근 정책은 확인하지 않았습니다.
+
+## 고정 이미지로 실행
+
+[compose.image.yaml](compose.image.yaml)은 로컬 빌드를 끄고 승인한 Gateway 이미지를 SHA-256 digest로 지정합니다. Docker Hub 또는 기관 전용 레지스트리 경로를 쓸 수 있습니다.
+
+1. [로컬 시작](#로컬-시작)의 인증서, 출처 자격과 런타임 입력을 준비합니다. YAML로 운영 설정을 관리할 경우 [설정 관리](#yaml로-게이트웨이-설정-관리)의 렌더링까지 실행합니다.
+2. `.env`에 `PA_GATEWAY_IMAGE_REPO`와 `PA_GATEWAY_IMAGE_SHA256`을 추가합니다. 저장소 값에는 태그를 붙이지 않고, digest 값은 `sha256:` 뒤의 64자리만 넣습니다. 비공개 레지스트리는 호스트에서 읽기 자격으로 로그인합니다.
+3. `deploy/librechat/`에서 다음 명령을 실행합니다. 수동 `config.json`을 사용하는 경우입니다.
+
+```bash
+docker compose -p librechat-local -f compose.yaml -f compose.image.yaml config --quiet
+docker compose -p librechat-local -f compose.yaml -f compose.image.yaml pull
+docker compose -p librechat-local -f compose.yaml -f compose.image.yaml up --no-build --pull never -d
+docker compose -p librechat-local -f compose.yaml -f compose.image.yaml ps
+```
+
+YAML 운영 설정을 쓸 때는 각 명령에 `-f gateway.settings.yaml`을 두 Compose 파일 뒤에 추가합니다. 종료와 재시작에도 최초 기동 때 선택한 같은 파일과 프로젝트 이름을 사용합니다. 브라우저에서 `http://127.0.0.1:3080`을 열고 Gateway와 DB가 healthy인지 확인합니다. 정상 복원과 정책 차단을 합성 요청으로 확인한 뒤 기관 자료를 연결합니다.
+
+Docker Hub에 올릴 때는 배포 가능한 모델과 의존성의 범위, 소스 및 고지, 이미지의 비밀값 제외 여부를 확정합니다. 승인한 후보를 버전 태그로 게시하고 빈 호스트에서 다시 내려받아 digest와 실제 기동을 확인합니다. [모델 권리 확인 기록](https://github.com/robinhood0107/PromptAirlock/issues/102), [Docker Hub 게시 절차](https://docs.docker.com/docker-hub/repos/manage/hub-images/push/)
+
+아래는 게시 권한이 있는 운영자가 승인된 후보를 올리는 명령입니다. 변수는 해당 후보의 로컬 이미지, Docker Hub 저장소와 버전으로 먼저 설정합니다.
+
+```bash
+docker tag "$APPROVED_LOCAL_IMAGE" "$DOCKER_HUB_REPO:$APPROVED_VERSION"
+docker push "$DOCKER_HUB_REPO:$APPROVED_VERSION"
+docker buildx imagetools inspect "$DOCKER_HUB_REPO:$APPROVED_VERSION"
+```
+
+운영자는 확인한 manifest digest를 사용해서 위의 Compose 실행을 재현합니다. 태그 이름만으로는 승인한 이미지의 바이트를 고정할 수 없습니다.
+
+## 배포 전 접근 통제
+
+전용 Linux amd64 호스트 또는 VM에서 시작합니다. NAS는 동일한 host network와 권한 설정을 지원하고 기존 서비스와 포트가 겹치지 않을 때 사용합니다. 호스트 방화벽은 인바운드 기본 차단으로 운영하고, 세 서비스가 모두 루프백에만 바인딩됐는지 기동 뒤 확인합니다.
+
+YAML 렌더러는 host network의 Gateway에 `127.0.0.1` 이외 주소를 지정하면 설정 파일을 쓰기 전에 거절합니다. 수동 `config.json`을 사용한다면 기동 전에 같은 주소인지 운영자가 확인합니다.
+
+```bash
+ss -ltn '( sport = :3080 or sport = :18743 or sport = :27017 )'
+```
+
+관리자는 승인한 VPN이나 SSH 터널로 로컬 앱에 접근합니다. 원격 브라우저 접속이 필요하면 승인된 사설 접근망의 인증 프록시에서 HTTPS로 앱만 연결합니다. Gateway, MongoDB, 승인 API와 감사 조회는 루프백에 두고, 외부망에서 접근이 거절되는지 호스트 밖에서 확인합니다. Compose의 host network 서비스에는 별도 포트 매핑이 없으므로 주소 바인딩과 호스트 방화벽을 함께 적용합니다. [Docker 방화벽 안내](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
+
+| 경계 | 배포 기준 |
+|---|---|
+| 호스트 | 전용 운영 계정과 제한된 Docker 권한을 사용합니다. [Docker 권한 설명](https://docs.docker.com/engine/install/linux-postinstall/) |
+| Gateway 컨테이너 | UID 1000과 읽기 전용 초기 입력을 사용합니다. Compose에서 Linux capability를 제거하고 권한 상승을 막습니다. 입력 폴더는 그 UID가 읽을 수 있게 권한을 맞춥니다. |
+| 앱과 DB | 첫 계정 생성 뒤 공개 등록을 닫고 앱 전용 DB 계정을 사용합니다. 채팅과 첨부 볼륨은 원문을 담을 수 있어 저장소를 암호화합니다. |
+| 자격과 통신 | `.env`와 비밀 파일 접근을 제한합니다. Gateway용 CA와 호스트 이름을 검증하고 승인한 제공자 주소로만 나가도록 호스트에서 통제합니다. |
+| 백업과 복구 | 런타임 자격, 감사, 채팅, 첨부를 암호화된 백업에 보관합니다. 새 볼륨에서 복구한 뒤 이전 버전 복귀도 확인합니다. |
+
+호스트 방화벽, 외부망 접근 차단, 저장 암호화와 복구는 배포 대상의 실측을 기준으로 인수합니다.

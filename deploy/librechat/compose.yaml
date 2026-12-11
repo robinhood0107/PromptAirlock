@@ -59,6 +59,8 @@ services:
     image: prompt-airlock-gateway:local
     restart: unless-stopped
     network_mode: host
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     working_dir: /var/lib/prompt-airlock
     volumes:
       - ${PA_GATEWAY_RUNTIME_DIR:-./gateway-runtime}:/run/prompt-airlock:ro
