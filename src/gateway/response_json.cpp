@@ -24,6 +24,7 @@ constexpr std::array<std::string_view, 8> non_text_generate_part_keys = {
     "inlineData", "fileData", "functionCall", "functionResponse",
     "executableCode", "codeExecutionResult", "toolCall", "toolResponse",
 };
+constexpr std::size_t max_generate_parts = 16;
 
 // 위치를 따라가며 선택한 규격의 허용 응답 필드만 꺼내는 SAX 핸들러.
 class AnswerSax {
@@ -48,7 +49,10 @@ public:
         return value();
     }
     bool boolean(bool v) {
-        if (is_generate_part_field("thought")) return !v || fail(AnswerError::Forbidden);
+        if (is_generate_part_field("thought")) {
+            generated_thought_ = v;
+            return true;
+        }
         return value();
     }
     bool number_integer(json::number_integer_t v) { return integer(v); }
@@ -70,9 +74,10 @@ public:
             finish_reason = v;
         } else if (protocol_ == ProviderProtocol::GenerateContent && at({"candidates", "0", "content", "role"})) {
             role = v;
-        } else if (protocol_ == ProviderProtocol::GenerateContent &&
-                   at({"candidates", "0", "content", "parts", "0", "text"})) {
-            content = core::SensitiveText(std::move(v));
+        } else if (is_generate_part_field("text")) {
+            generated_text_.emplace(std::move(v));
+        } else if (is_generate_part_field("thoughtSignature")) {
+            generated_signature_ = true;
         } else if (protocol_ == ProviderProtocol::GenerateContent && at({"candidates", "0", "finishReason"})) {
             finish_reason = v;
         } else if (protocol_ == ProviderProtocol::Messages && at({"role"})) {
@@ -98,8 +103,7 @@ public:
         if (!top.seen.insert(name).second) {
             return fail(AnswerError::Malformed);
         }
-        const bool generate_part = protocol_ == ProviderProtocol::GenerateContent &&
-                                   parent_at({"candidates", "0", "content", "parts", "0"});
+        const bool generate_part = in_generate_part();
         const bool message_part = protocol_ == ProviderProtocol::Messages && parent_at({"content", "0"});
         top.key = name;
         // 부가 필드는 결과에 넣지 않고, 텍스트와 배타적인 본문 유형은 거절합니다.
@@ -165,8 +169,13 @@ private:
         return !stack_.empty() && stack_.back().array && parent_at(path);
     }
 
+    [[nodiscard]] bool in_generate_part() const {
+        return protocol_ == ProviderProtocol::GenerateContent && part_count > 0 &&
+               parent_at({"candidates", "0", "content", "parts", std::to_string(part_count - 1)});
+    }
+
     [[nodiscard]] bool is_generate_part_field(std::string_view key) const {
-        return protocol_ == ProviderProtocol::GenerateContent && at({"candidates", "0", "content", "parts", "0", key});
+        return in_generate_part() && stack_.back().key == key;
     }
 
     [[nodiscard]] bool is_usage_value() const {
@@ -195,7 +204,8 @@ private:
         if (protocol_ == ProviderProtocol::Messages && !string_value && at({"content", "0", "type"})) {
             return fail(AnswerError::Forbidden);
         }
-        if (is_generate_part_field("thought") || (!string_value && is_generate_part_field("thoughtSignature"))) {
+        if (is_generate_part_field("thought") ||
+            (!string_value && (is_generate_part_field("thoughtSignature") || is_generate_part_field("text")))) {
             return fail(AnswerError::Forbidden);
         }
         return true;
@@ -257,7 +267,8 @@ private:
         if (!stack_.empty() && !accept_value()) return false;
         if ((candidate || generated_part || message_part) && array) return fail(AnswerError::Forbidden);
         if (candidate && ++candidate_count > 1) return fail(AnswerError::Forbidden);
-        if ((generated_part || message_part) && ++part_count > 1) return fail(AnswerError::Forbidden);
+        if (generated_part && ++part_count > max_generate_parts) return fail(AnswerError::Forbidden);
+        if (message_part && ++part_count > 1) return fail(AnswerError::Forbidden);
         if (stack_.empty() && array) {
             return fail(AnswerError::Malformed);
         }
@@ -269,12 +280,27 @@ private:
     }
 
     bool close() {
+        if (in_generate_part()) {
+            // 추론 요약과 서명은 파트가 끝나는 즉시 버리고, 최종 텍스트 하나만 응답 검증에 넘긴다.
+            if (!generated_thought_ && generated_text_ && !generated_text_->view().empty()) {
+                if (content) return fail(AnswerError::Forbidden);
+                content.emplace(std::move(*generated_text_));
+            } else if (!generated_thought_ && !generated_signature_) {
+                return fail(AnswerError::Malformed);
+            }
+            generated_text_.reset();
+            generated_thought_ = false;
+            generated_signature_ = false;
+        }
         stack_.pop_back();
         return true;
     }
 
     std::vector<Level> stack_;
     ProviderProtocol protocol_;
+    std::optional<core::SensitiveText> generated_text_;
+    bool generated_thought_ = false;
+    bool generated_signature_ = false;
 };
 
 // 규격 고유 종료 상태는 클라이언트가 이미 받는 호환 코드로만 바꾼다.
@@ -320,7 +346,7 @@ std::expected<ProviderAnswer, AnswerError> parse_provider_answer(std::string_vie
     const std::string_view expected_role = protocol == ProviderProtocol::GenerateContent
         ? std::string_view("model") : detail::role_name(core::MessageRole::Model);
     if (!sax.content || !sax.role || *sax.role != expected_role ||
-        (protocol == ProviderProtocol::GenerateContent && (sax.candidate_count != 1 || sax.part_count != 1)) ||
+        (protocol == ProviderProtocol::GenerateContent && sax.candidate_count != 1) ||
         (protocol == ProviderProtocol::Messages && (sax.part_count != 1 || !sax.has_content_type))) {
         return std::unexpected(AnswerError::Malformed);
     }

@@ -128,6 +128,25 @@ TEST(GatewayResponseJson, IgnoresAdditionalMetadataOnGeneratedTextOnlyAnswer) {
     EXPECT_EQ(parsed->content.view(), "답입니다");
 }
 
+TEST(GatewayResponseJson, UsesFinalTextAndDiscardsGeneratedThoughtSummaries) {
+    auto reply = generated_answer({{"thought", true}, {"text", "검사할 자료를 찾는 중"}});
+    auto& parts = reply["candidates"][0]["content"]["parts"];
+    EXPECT_FALSE(gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent));
+    parts.push_back({{"thoughtSignature", "signature-only"}});
+    parts.push_back({{"text", "최종 답변"}, {"thought", false}, {"thoughtSignature", "signature"}});
+    const auto parsed = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
+    ASSERT_TRUE(parsed) << static_cast<int>(parsed.error());
+    EXPECT_EQ(parsed->content.view(), "최종 답변");
+
+    parts.push_back({{"functionCall", {{"name", "tool"}}}});
+    const auto tool = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
+    ASSERT_FALSE(tool);
+    EXPECT_EQ(tool.error(), gw::AnswerError::Forbidden);
+    parts.back() = {{"text", "두 번째 답변"}};
+    EXPECT_EQ(gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent).error(),
+              gw::AnswerError::Forbidden);
+}
+
 TEST(GatewayResponseJson, RejectsNonTextPayloadMixedIntoGeneratedTextPart) {
     for (const auto* key : {"inlineData", "fileData", "functionCall", "functionResponse",
                             "executableCode", "codeExecutionResult", "toolCall", "toolResponse"}) {
@@ -136,7 +155,7 @@ TEST(GatewayResponseJson, RejectsNonTextPayloadMixedIntoGeneratedTextPart) {
         ASSERT_FALSE(parsed.has_value()) << key;
         EXPECT_EQ(parsed.error(), gw::AnswerError::Forbidden) << key;
     }
-    for (const auto& thought : {json(true), json("false"), json(nullptr)}) {
+    for (const auto& thought : {json("false"), json(nullptr)}) {
         const auto reply = generated_answer({{"text", "추론 요약"}, {"thought", thought}});
         const auto parsed = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
         ASSERT_FALSE(parsed.has_value());
