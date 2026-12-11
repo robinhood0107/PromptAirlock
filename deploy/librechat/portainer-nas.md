@@ -75,7 +75,9 @@ LibreChat은 DB와 내부 TLS 인증서 준비가 끝나면 시작합니다. 모
 
 MongoDB는 시작 시 복구에 60초의 유예를 두고 로컬 `ping`을 검사합니다. 검사 한 번의 제한은 기본 30초이며 Portainer의 `PA_MONGO_HEALTH_TIMEOUT`으로 조정합니다. 실패 기록만 보려면 NAS에서 `docker inspect --format '{{json .State.Health}}' 스택이름-mongodb-1`을 실행합니다. 전체 Inspect 출력에는 DB 비밀번호가 들어 있습니다.
 
-`gateway-tls`가 종료 코드 1로 끝나면 Portainer에서 `Containers → gateway-tls → Logs`를 엽니다. NAS 폴더의 쓰기 권한, 인증서·키 누락, 초기화된 볼륨의 CA 누락을 구분해 출력합니다. 첫 실행 도중 자동 인증서의 CA만 빠진 경우에는 인증서와 키를 검증해 원래 CA를 복구합니다. 초기화가 끝난 볼륨이나 자체 인증서가 손상된 경우에는 원본 파일을 백업에서 복원한 뒤 스택을 갱신합니다.
+`gateway-volumes`는 NAS에 연결한 앱 폴더의 소유자에게 쓰기와 탐색 권한을 부여합니다. 이 단계에서 권한 오류가 나거나 `gateway-tls`가 여전히 `gateway-input` 또는 `app-trust`에 쓸 수 없다고 표시하면 Portainer의 해당 컨테이너 로그를 확인합니다. NAS 공유 폴더의 ACL이 쓰기를 막는다면 표시된 폴더에서 앱 UID 1000의 권한을 확인합니다.
+
+첫 실행 도중 자동 인증서의 CA만 빠진 경우에는 인증서와 키를 검증해 원래 CA를 복구합니다. 초기화가 끝난 볼륨이나 자체 인증서가 손상된 경우에는 원본 파일을 백업에서 복원한 뒤 스택을 갱신합니다.
 
 초기화 컨테이너의 `Exited (0)`은 정상 완료 기록입니다. 그대로 두어도 되고, 화면에서 정리하려면 스택이 정상 기동한 뒤 `gateway-volumes`, `gateway-tls`, `gateway-config`, `gateway-models` 컨테이너를 삭제합니다. 볼륨은 보존합니다. 다음 스택 배포 때 Compose가 필요한 초기화 컨테이너를 다시 만듭니다.
 

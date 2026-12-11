@@ -76,7 +76,7 @@ services:
     network_mode: none
     read_only: true
     cap_drop: [ALL]
-    cap_add: [CHOWN]
+    cap_add: [CHOWN, FOWNER]
     security_opt: ["no-new-privileges:true"]
     environment:
       PA_DATA_ROOT: "${PA_DATA_ROOT:-}"
@@ -84,7 +84,10 @@ services:
     command:
       - |
         if [ -n "$$PA_DATA_ROOT" ]; then
-          chown 1000:1000 /owned/input /owned/trust /owned/runtime /owned/audit /owned/models /owned/uploads
+          for folder in /owned/input /owned/trust /owned/runtime /owned/audit /owned/models /owned/uploads; do
+            chown 1000:1000 "$$folder" && chmod u+rwx "$$folder" ||
+              { echo "gateway-volumes: cannot set owner permissions on $$folder. Check the NAS mount and ACL." >&2; exit 1; }
+          done
         fi
         exec /bin/sh /opt/prompt-airlock/portainer/prepare.sh
     volumes:
@@ -110,8 +113,8 @@ services:
       - |
         fail() { echo "gateway-tls: $$1" >&2; exit 1; }
         command -v openssl >/dev/null || fail 'OpenSSL is missing from the MongoDB image.'
-        [ -w /seed ] && [ -w /app-trust ] ||
-          fail 'gateway-input and app-trust must be writable by UID 1000.'
+        [ -w /seed ] && [ -x /seed ] || fail 'gateway-input must allow write and search access for UID 1000.'
+        [ -w /app-trust ] && [ -x /app-trust ] || fail 'app-trust must allow write and search access for UID 1000.'
         if [ -f /existing/.runtime-seeded ]; then
           [ -s /existing/certs/ca.pem ] || fail 'The initialized gateway-runtime is missing its CA. Restore it from backup.'
         else
