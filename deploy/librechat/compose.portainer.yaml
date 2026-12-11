@@ -45,6 +45,7 @@ services:
     image: pjjpjj111/prompt-airlock:latest
     restart: unless-stopped
     network_mode: host
+    dns: "${PA_DNS_SERVER:-}"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
@@ -183,6 +184,7 @@ services:
   gateway-credential:
     image: librechat/librechat:v0.8.9
     user: "1000:1000"
+    dns: "${PA_DNS_SERVER:-}"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -252,6 +254,7 @@ services:
   gateway-models:
     image: librechat/librechat:v0.8.9
     user: "1000:1000"
+    dns: "${PA_DNS_SERVER:-}"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

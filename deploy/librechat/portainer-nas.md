@@ -96,10 +96,12 @@ Vertex 토큰 발급이 실패하면 `gateway-credential` 로그에서 실패 �
 
 | 로그 | 확인할 곳 |
 |---|---|
-| `ENOTFOUND`, `EAI_AGAIN` | NAS와 Docker 컨테이너에서 `oauth2.googleapis.com`의 DNS가 해석되는지 확인합니다. |
+| `ENOTFOUND`, `EAI_AGAIN` | Portainer 환경변수에 NAS가 접근할 수 있는 DNS 서버의 IP를 `PA_DNS_SERVER`로 넣고 스택을 갱신합니다. |
 | `timeout`, `ECONNREFUSED`, `ENETUNREACH` | NAS에서 `oauth2.googleapis.com`으로 나가는 HTTPS 443 연결을 확인합니다. |
 | `CERT_` 또는 `UNABLE_TO_` 오류 | NAS 시각과 컨테이너가 받은 TLS 인증서 체인을 확인합니다. |
 | `invalid_grant`, `invalid_client`, `unauthorized_client` | NAS 시간 동기화와 서비스 계정·키 상태를 확인합니다. 시각 차이가 감지되면 초 단위로 표시합니다. |
 | `Provider credential storage is not writable` | Docker가 `provider_credential` 볼륨을 앱 UID 1000이 쓸 수 있는 tmpfs로 연결했는지 확인합니다. |
+
+`PA_DNS_SERVER`를 하나 지정하면 토큰 발급기, Gateway와 모델 설치기에서 같은 DNS를 사용합니다. 비워 두면 기존 Docker DNS 설정을 따릅니다. 가정 NAS에서 공개 DNS를 사용할 수 있다면 `PA_DNS_SERVER=1.1.1.1`로 시험할 수 있습니다. 별도 DNS 정책이 있는 네트워크에서는 라우터나 관리자가 지정한 DNS의 IP를 사용합니다.
 
 MongoDB 비밀번호를 바꿀 때는 DB 내부 자격과 Portainer 환경변수를 함께 갱신합니다.
