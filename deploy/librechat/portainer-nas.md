@@ -2,7 +2,7 @@
 
 Linux amd64 NAS의 Portainer에서 Docker Standalone 환경을 사용합니다. Compose 2.23.1 이상이 필요합니다. [일반 Linux 서버 설치](README.md)
 
-이미지는 `mongo:8.0.40`, `librechat/librechat:v0.8.9`, `pjjpjj111/prompt-airlock:latest`를 사용합니다. 이전 스택의 환경변수 목록에 `PA_LIBRECHAT_REPO`가 있으면 제거합니다.
+배포 이미지는 `mongo:8.0.40`, `librechat/librechat:v0.8.9`, `pjjpjj111/prompt-airlock:latest` 세 종류입니다. 스크립트와 기본 설정은 Prompt Airlock 이미지가 제공합니다. 처음 설치하거나 이전 배포에서 올릴 때는 Portainer에서 최신 Gateway 이미지를 다시 받습니다.
 
 ## 1. 저장 위치를 정합니다
 
@@ -33,16 +33,16 @@ PA_DATA_ROOT/
 - `PA_FETCH_MODELS=true`이면 시작할 때 고정 커밋에서 모델, 토크나이저, 설정을 받아 SHA-256을 확인하고 `models/ner/`에 저장합니다. 오프라인이면 검증된 설치 묶음의 `share/models/` 내용을 `models/`에 넣고 `PA_FETCH_MODELS=false`로 둡니다.
 - 첫 실행에 Gateway 설정, 내부 TLS 인증서와 공개 CA를 생성합니다. 사설 CA를 쓰는 외부 제공자는 `gateway-input/certs/provider-ca.pem`을 추가합니다. 자체 Gateway 인증서를 쓰는 경우 같은 폴더에 `server.pem`, `server.key`, `ca.pem`을 두고 SAN에 `IP:127.0.0.1`을 포함합니다.
 
-기존 스택을 업데이트할 때는 현재의 `PA_DATA_ROOT` 값과 스택 이름을 유지합니다. 저장 방식을 바꾸면 새 저장 위치에 연결되므로, 기존 계정과 대화를 이어 쓰려면 먼저 데이터를 옮깁니다. Docker 볼륨을 사용하는 스택을 내릴 때는 볼륨 삭제 옵션을 선택하지 않습니다.
+처음부터 시작하려면 기존 스택을 중지하고 새 이름의 스택과 빈 저장 위치를 선택합니다. 기존 데이터를 이 구성으로 이관할 때는 첫 배포에 원래 앱·DB 자격을 함께 지정합니다. 앱 자격은 `app-trust/settings.json`, DB 초기화 자격은 `db_auth` 볼륨에 저장되므로 접근을 제한하고 암호화 백업에 포함합니다. 기존 스택을 업데이트할 때는 현재의 `PA_DATA_ROOT` 값과 스택 이름을 유지합니다. 저장 방식을 바꾸면 새 저장 위치에 연결되므로, 기존 계정과 대화를 이어 쓰려면 먼저 데이터를 옮깁니다. Docker 볼륨을 사용하는 스택을 내릴 때는 볼륨 삭제 옵션을 선택하지 않습니다.
 
 ## 2. Portainer에 스택을 등록합니다
 
 1. `Stacks → Add stack → Web editor`에서 [Compose 파일](compose.portainer.yaml)의 Raw 원본 전체를 붙여넣습니다. 기존 스택은 같은 이름과 저장 경로로 Editor를 갱신합니다.
-2. 새 설치는 접근이 제한된 폴더에서 `node new-portainer-env.mjs fresh.env`를 실행합니다. [생성 도구](new-portainer-env.mjs)는 암호화 키와 IV, 세션 비밀, DB 암호, 출처 토큰과 해시를 함께 만듭니다. Portainer의 `Environment variables → Load variables from .env file`로 생성 파일을 불러오고 아래 제공자 설정을 추가합니다. 운영 중인 스택을 업데이트할 때는 기존 값을 사용합니다. [전체 변수 목록](portainer.env.example)
+2. 새 설치에서는 제공자의 주소·모델·자격만 채우고 첫 가입을 엽니다. 앱 암호화 키와 IV, DB 암호, 세션 비밀, Gateway 출처 토큰은 첫 기동 시 생성해 볼륨에 보존합니다. [환경변수 목록](portainer.env.example)
 
    ```dotenv
    PA_DATA_ROOT=
-   PA_FETCH_MODELS=true
+   ALLOW_REGISTRATION=true
    PA_WEB_PORT=38080
    ```
 
@@ -52,9 +52,6 @@ PA_DATA_ROOT/
    | `PA_WEB_URL` | HTTPS 프록시를 쓰면 브라우저에서 접속할 주소를 넣습니다. 예를 들어 `https://chat.example.com`입니다. SSH 터널로 접속하면 비워 둡니다. |
    | `PA_PROVIDER_URL`, `PA_PROVIDER_MODEL` | 제공자의 HTTPS API 전체 주소와 해당 모델 ID를 넣습니다. |
    | `PA_PROVIDER_PROTOCOL`, `PA_PROVIDER_CREDENTIAL_MODE` | Chat Completions 호환 API는 `chat_completions`, `bearer`를 씁니다. Generate Content API는 `generate_content`와 제공자가 요구하는 `bearer` 또는 `api_key_header`를 씁니다. |
-   | `PROMPT_AIRLOCK_TOKEN`, `PA_ORIGIN_TOKEN_SHA256` | `docker run --rm --network none pjjpjj111/prompt-airlock:latest issue-token librechat` 한 번으로 받은 토큰과 SHA-256을 넣습니다. |
-   | `CREDS_IV` | `openssl rand -hex 16`으로 만듭니다. |
-   | `CREDS_KEY`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `MONGO_ROOT_PASSWORD`, `MONGO_APP_PASSWORD` | 각각 `openssl rand -hex 32`를 따로 실행해 만듭니다. |
    | `ALLOW_REGISTRATION` | 새 DB에서 첫 계정을 만드는 동안 `true`로 둡니다. |
 
 3. 제공자 자격 입력 방식 한 가지만 선택합니다. 나머지 입력값은 비워 둡니다.

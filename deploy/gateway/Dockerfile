@@ -12,6 +12,8 @@ RUN apt-get update \
     && chown -R 1000:1000 /var/lib/prompt-airlock
 
 COPY --chmod=0755 deploy/gateway/entrypoint.sh /usr/local/bin/prompt-airlock-entrypoint
+COPY --chmod=u=rwX,go=rX deploy/gateway/portainer/ /opt/prompt-airlock/portainer/
+COPY --chmod=0644 deploy/librechat/librechat.yaml deploy/librechat/mongo-init.js /opt/prompt-airlock/portainer/
 
 ENV LD_LIBRARY_PATH=/opt/prompt-airlock/lib
 

@@ -87,7 +87,7 @@ docker compose --project-name librechat-local down
 
 [compose.image.yaml](compose.image.yaml)은 Docker Hub의 `pjjpjj111/prompt-airlock:latest`를 받습니다. 이 Gateway 이미지의 탐지 모델은 호스트 폴더에서 읽기 전용으로 연결합니다. LibreChat과 MongoDB는 [compose.yaml](compose.yaml)에 적힌 버전과 digest를 그대로 받습니다.
 
-현재 Gateway는 제품 버전 `0.1.0`, 플랫폼 `linux/amd64`입니다. 게시 digest는 `sha256:36a1121873490157c8d3f8bb12022c8b1a8371ef67587aaa43de2d5d9eca5d02`입니다.
+현재 Gateway는 제품 버전 `0.1.0`, 플랫폼 `linux/amd64`입니다. 게시 digest는 `sha256:2e95866b02f3fc42ef902cd490d6d7ebfd0acb00f7c662a93ea032fe9b8db41d`입니다.
 
 1. 호스트에서 [로컬 시작](#로컬-시작)의 `.env`, 출처 토큰, 인증서와 Gateway 설정을 준비합니다. 첫 계정을 만드는 동안만 `ALLOW_REGISTRATION=true`로 설정합니다. `PA_GATEWAY_MODEL_DIR`에는 검증된 Linux 설치 묶음의 `share/models` 폴더 절대 경로를 적습니다. 이 폴더 안의 `ner/`에 `model.onnx`, `config.json`, `tokenizer.json`이 있어야 합니다.
 2. `deploy/librechat/`에서 Compose 설정을 확인하고 이미지를 받습니다. 기동 전에 `latest`의 digest를 확인하고 이전 이미지를 복구용으로 보관합니다.

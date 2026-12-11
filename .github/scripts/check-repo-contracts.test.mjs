@@ -6,9 +6,43 @@ import { mkdtempSync, readFileSync, rmdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { createRequire } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { checkVersions, inspectLinks } from './check-repo-contracts.mjs';
 
 const portainerStack = readFileSync(new URL('../../deploy/librechat/compose.portainer.yaml', import.meta.url), 'utf8');
+
+test('이미지 초기화는 새 키를 한 번만 만들고 기존 설치의 자격 누락은 거부한다', () => {
+  const source = readFileSync(new URL('../../deploy/gateway/portainer/settings.js', import.meta.url), 'utf8');
+  const files = new Map();
+  const fs = {
+    existsSync: path => files.has(path),
+    readFileSync: path => files.get(path),
+    writeFileSync: (path, value, options) => {
+      assert.equal(options.mode, 0o600);
+      files.set(path, value);
+    },
+    renameSync: (from, to) => { files.set(to, files.get(from)); files.delete(from); },
+    rmSync: path => files.delete(path),
+  };
+  const load = createRequire(import.meta.url);
+  const provision = env => runInNewContext(source, {
+    require: name => name === 'node:fs' ? fs : load(name), process: { env },
+  });
+  files.set('/existing/.runtime-seeded', '1');
+  assert.throws(() => provision({}), /Missing existing/);
+  files.clear();
+  provision({});
+  const first = [...files.values()];
+  const app = JSON.parse(files.get('/app-trust/settings.json'));
+  assert.ok(/^[a-f0-9]{64}$/.test(app.CREDS_KEY) && /^[a-f0-9]{32}$/.test(app.CREDS_IV));
+  assert.ok(files.get('/db-auth/app-password') === app.MONGO_APP_PASSWORD);
+  assert.ok(!files.get('/app-trust/settings.json').includes(files.get('/db-auth/root-password')));
+  const config = JSON.parse(files.get('/seed/config.json'));
+  assert.ok(config.origins[0].token_sha256 === createHash('sha256').update(app.PROMPT_AIRLOCK_TOKEN).digest('hex'));
+  provision({});
+  assert.ok(first.every((value, index) => value === [...files.values()][index]));
+});
 
 test('신규 스택의 자격 길이와 토큰 쌍을 확인하고 기존 파일 덮어쓰기를 거부한다', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pa-fresh-env-'));
@@ -80,7 +114,7 @@ test('Portainer 스택은 NAS 경로를 생략하면 선언된 Docker 볼륨을 
 });
 
 test('Portainer 모델 가져오기는 빌드와 동일한 커밋과 해시를 사용한다', () => {
-  const stack = portainerStack;
+  const stack = readFileSync(new URL('../../deploy/gateway/portainer/models.sh', import.meta.url), 'utf8');
   const cmake = readFileSync(new URL('../../cmake/NerModel.cmake', import.meta.url), 'utf8');
   const commit = cmake.match(/set\(PA_NER_COMMIT ([a-f0-9]{40})\)/)?.[1];
   const files = [...cmake.matchAll(/^\s*"([^|]+)\|[^|]+\|([a-f0-9]{64})"/gm)];
@@ -97,8 +131,8 @@ test('Portainer 앱 주소와 포트의 기본값이 일치하고 수신 주소�
   const webUrl = '${PA_WEB_URL:-http://127.0.0.1:' + webPort + '}';
   assert.ok(app.includes(`PORT: "${webPort}"`));
   assert.ok(app.includes(`DOMAIN_CLIENT: "${webUrl}"`));
-  assert.ok(app.includes(`DOMAIN_SERVER: "${webUrl}"`));
-  assert.match(app, /^      HOST: 127\.0\.0\.1$/m);
+  const launcher = readFileSync(new URL('../../deploy/gateway/portainer/app.mjs', import.meta.url), 'utf8');
+  assert.ok(launcher.includes("HOST: '127.0.0.1'"));
   assert.match(app, /^      gateway-config: \{condition: service_completed_successfully\}$/m);
   assert.doesNotMatch(app, /^      gateway:/m);
   assert.match(env, /^PA_WEB_PORT=3080$/m);
@@ -111,9 +145,7 @@ test('Portainer 스택은 세 가지 이미지 태그를 직접 사용한다', (
 });
 
 test('Portainer 자격 발급, 만료와 입력 오류를 합성 자격으로 확인한다', async () => {
-  const script = portainerStack.match(/^  gateway-credential:\r?\n[\s\S]*?^    command:\r?\n      - \|\r?\n([\s\S]*?)^        main\(\)\.catch/m)[1]
-    .replace(/^ {8}/gm, '').replaceAll('$$', '$');
-  const { credentialInput, issue, replaceCredential } = await import('data:text/javascript;base64,' + Buffer.from(script).toString('base64'));
+  const { credentialInput, issue, replaceCredential } = await import('../../deploy/gateway/portainer/credential.mjs');
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
   const email = 'service@example.test';
