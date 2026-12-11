@@ -43,6 +43,8 @@ Portainer에서 Docker 호스트를 선택하고 Stacks → Add stack → Web ed
 | 변수 | 입력값 |
 |---|---|
 | `PA_DATA_ROOT` | 1단계에서 만든 NAS 호스트 디렉터리의 절대 경로 |
+| `PA_WEB_PORT` | NAS에서 LibreChat이 듣는 포트. 기본값은 `3080`. 예를 들어 `38080`을 넣으면 프록시의 대상은 `http://127.0.0.1:38080`입니다. |
+| `PA_WEB_URL` | HTTPS 프록시를 쓰면 브라우저에서 접속할 주소를 넣습니다. 예를 들어 `https://chat.example.com`입니다. 비워 두면 `http://127.0.0.1:<PA_WEB_PORT>`를 사용합니다. |
 | `PA_LIBRECHAT_REPO` | [기본 Compose](compose.yaml)의 `api.image` 값에서 버전과 digest 앞의 저장소 부분. 단일 스택이 v0.8.9와 digest를 붙입니다. |
 | `PA_FETCH_MODELS` | 승인된 원본 모델을 자동으로 받으려면 `true` |
 | `PA_PROVIDER_URL`, `PA_PROVIDER_MODEL` | 승인된 제공자의 HTTPS API 주소 전체와 해당 모델 ID |
@@ -56,7 +58,7 @@ Deploy the stack을 실행하고 Gateway와 MongoDB 상태를 확인합니다.
 
 ### 3. 로그인과 운영
 
-NAS 자체에서 접속할 때는 `http://127.0.0.1:3080`을 엽니다. 다른 PC에서 접속할 때는 승인된 SSH 터널 또는 내부 HTTPS 프록시를 사용합니다. SSH 터널은 접속하는 PC에서 `ssh -N -L 3080:127.0.0.1:3080 사용자@NAS주소`를 실행한 뒤 같은 로컬 주소를 브라우저에서 엽니다.
+`PA_WEB_PORT=38080`을 예로 들면 NAS에서 `http://127.0.0.1:38080`을 엽니다. 다른 PC에서 SSH 터널을 쓰려면 `ssh -N -L 38080:127.0.0.1:38080 사용자@NAS주소`를 실행하고 같은 주소를 브라우저에서 엽니다. NAS의 HTTPS 프록시를 쓰려면 `PA_WEB_URL`에 도메인 주소를 넣고 프록시의 연결 대상을 `http://127.0.0.1:38080`으로 지정합니다. 기존 스택의 포트를 바꿀 때는 Portainer에서 환경변수를 수정한 뒤 `Update the stack`을 실행합니다. LibreChat은 루프백에 바인딩됩니다.
 
 새 DB에서 첫 계정의 이메일과 비밀번호를 가입 화면에서 정합니다. 그 계정이 관리자입니다. Portainer에서 `ALLOW_REGISTRATION=false`로 바꾸고 Update the stack을 실행합니다. 이후 일반 계정은 LibreChat 컨테이너 콘솔에서 `npm run create-user -- presenter@example.test "Presenter" presenter`로 추가할 수 있습니다. 기존 암호는 `npm run reset-password`로 재설정합니다.
 
@@ -218,6 +220,8 @@ YAML 렌더러는 host network의 Gateway에 `127.0.0.1` 이외 주소를 지정
 ```bash
 ss -ltn '( sport = :3080 or sport = :18743 or sport = :27017 )'
 ```
+
+Portainer에서 `PA_WEB_PORT`를 바꿨다면 위 명령의 `3080`을 설정한 포트로 바꿉니다.
 
 관리자는 승인한 VPN이나 SSH 터널로 로컬 앱에 접근합니다. 원격 브라우저 접속이 필요하면 승인된 사설 접근망의 인증 프록시에서 HTTPS로 앱만 연결합니다. Gateway, MongoDB, 승인 API와 감사 조회는 루프백에 두고, 외부망에서 접근이 거절되는지 호스트 밖에서 확인합니다. Compose의 host network 서비스에는 별도 포트 매핑이 없으므로 주소 바인딩과 호스트 방화벽을 함께 적용합니다. [Docker 방화벽 안내](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
 

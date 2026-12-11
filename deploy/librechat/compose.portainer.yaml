@@ -13,8 +13,8 @@ services:
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
       CREDS_IV: ${CREDS_IV:?set CREDS_IV}
       CREDS_KEY: ${CREDS_KEY:?set CREDS_KEY}
-      DOMAIN_CLIENT: http://127.0.0.1:3080
-      DOMAIN_SERVER: http://127.0.0.1:3080
+      DOMAIN_CLIENT: "${PA_WEB_URL:-http://127.0.0.1:${PA_WEB_PORT:-3080}}"
+      DOMAIN_SERVER: "${PA_WEB_URL:-http://127.0.0.1:${PA_WEB_PORT:-3080}}"
       ENDPOINTS: custom
       HOST: 127.0.0.1
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET}
@@ -22,7 +22,7 @@ services:
       MONGO_URI: mongodb://librechat:${MONGO_APP_PASSWORD:?set MONGO_APP_PASSWORD}@127.0.0.1:27017/LibreChat?authSource=LibreChat
       NODE_ENV: production
       NODE_EXTRA_CA_CERTS: /run/librechat/trust/ca.pem
-      PORT: "3080"
+      PORT: "${PA_WEB_PORT:-3080}"
       PROMPT_AIRLOCK_TOKEN: ${PROMPT_AIRLOCK_TOKEN:?set PROMPT_AIRLOCK_TOKEN}
       RUM_ENABLED: "false"
       SCARF_ANALYTICS: "false"

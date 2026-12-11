@@ -47,3 +47,16 @@ test('Portainer 모델 가져오기는 빌드와 동일한 커밋과 해시를 �
   assert.equal(files.length, 3);
   for (const [, name, digest] of files) assert.ok(stack.includes(digest + '  ' + name));
 });
+
+test('Portainer 앱 주소와 포트의 기본값이 일치하고 수신 주소는 루프백이다', () => {
+  const stack = readFileSync(new URL('../../deploy/librechat/compose.portainer.yaml', import.meta.url), 'utf8');
+  const env = readFileSync(new URL('../../deploy/librechat/portainer.env.example', import.meta.url), 'utf8');
+  const app = stack.split(/^  mongodb:/m)[0];
+  const webPort = '${PA_WEB_PORT:-3080}';
+  const webUrl = '${PA_WEB_URL:-http://127.0.0.1:' + webPort + '}';
+  assert.ok(app.includes(`PORT: "${webPort}"`));
+  assert.ok(app.includes(`DOMAIN_CLIENT: "${webUrl}"`));
+  assert.ok(app.includes(`DOMAIN_SERVER: "${webUrl}"`));
+  assert.match(app, /^      HOST: 127\.0\.0\.1$/m);
+  assert.match(env, /^PA_WEB_PORT=3080$/m);
+});
