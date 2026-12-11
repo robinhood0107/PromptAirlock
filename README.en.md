@@ -88,6 +88,8 @@ Choose an administrator-provided model and send a synthetic prompt. Personal key
 
 ### Use an approved registry image
 
+For Portainer on Docker Standalone, use the [single stack file](deploy/librechat/compose.portainer.yaml) and the [Portainer environment template](deploy/librechat/portainer.env.example). Set `PA_DATA_ROOT` to the absolute data directory on the Docker host. [Portainer setup guide in Korean](deploy/librechat/README.md#portainer-단일-스택)
+
 In `deploy/librechat/.env`, set `PA_GATEWAY_MODEL_DIR` to the approved installation bundle's `share/models` directory. The default repository is `pjjpjj111/prompt-airlock`. Set `PA_GATEWAY_IMAGE_REPO` when using a different approved repository. Use the same runtime files as in step 2. In `deploy/librechat/`, run:
 
 ```bash

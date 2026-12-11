@@ -67,6 +67,7 @@ Prompt Airlock Gateway (C++23) ↔ 문서 추출 프로세스
 | 목적 | 시작할 곳 | 성공 확인 |
 |---|---|---|
 | LibreChat을 Docker로 열기 | [Docker 빠른 실행](#docker-빠른-실행) | 로그인 화면이 열리고 중앙 모델이 표시됩니다. |
+| NAS의 Portainer에서 실행 | [Portainer 단일 스택](deploy/librechat/README.md#portainer-단일-스택) | `PA_DATA_ROOT` 아래에 모델과 데이터 폴더를 두고 Compose 파일 하나로 기동합니다. |
 | Windows에서 소스 빌드 | [Windows](#windows) | CTest가 끝나고 실행 파일이 생깁니다. |
 | Ubuntu 또는 WSL에서 소스 빌드 | [Ubuntu Linux 또는 WSL](#ubuntu-linux-또는-wsl) | CTest가 끝나고 실행 파일이 생깁니다. |
 | API 키 없이 실제 보호 흐름 시험 | [로컬 모의 모델 연동](docs/local-mock-smoke.md) | 합성 연락처가 답변에서는 복원되고 모의 모델 수신에는 원문이 없습니다. |
