@@ -2,6 +2,8 @@
 
 Linux amd64 NAS의 Portainer에서 Docker Standalone 환경을 사용합니다. Compose 2.23.1 이상이 필요합니다. [일반 Linux 서버 설치](README.md)
 
+이미지는 `mongo:8.0.40`, `librechat/librechat:v0.8.9`, `pjjpjj111/prompt-airlock:latest`를 사용합니다. 이전 스택의 환경변수 목록에 `PA_LIBRECHAT_REPO`가 있으면 제거합니다.
+
 ## 1. 저장 위치를 정합니다
 
 `PA_DATA_ROOT`를 비워 두면 Docker가 현재 스택 이름으로 저장 볼륨을 자동 생성합니다. 계정·대화·첨부·탐지 모델·Gateway 설정과 감사 로그는 볼륨을 삭제하기 전까지 보존됩니다. 같은 스택 이름을 사용하면 컨테이너를 다시 만들어도 기존 볼륨을 연결합니다. `PA_FETCH_MODELS=true`로 첫 실행에 탐지 모델을 준비합니다.
@@ -48,7 +50,6 @@ PA_DATA_ROOT/
    |---|---|
    | `PA_WEB_PORT` | NAS에서 LibreChat이 듣는 포트입니다. 생략하면 `3080`입니다. |
    | `PA_WEB_URL` | HTTPS 프록시를 쓰면 브라우저에서 접속할 주소를 넣습니다. 예를 들어 `https://chat.example.com`입니다. SSH 터널로 접속하면 비워 둡니다. |
-   | `PA_LIBRECHAT_REPO` | 기본값은 `docker.io/librechat/librechat`입니다. 기존 스택에 이 변수가 있다면 기본값으로 바꾸거나 항목을 제거합니다. Compose가 기존 `v0.8.9`와 같은 digest를 사용합니다. |
    | `PA_PROVIDER_URL`, `PA_PROVIDER_MODEL` | 제공자의 HTTPS API 전체 주소와 해당 모델 ID를 넣습니다. |
    | `PA_PROVIDER_PROTOCOL`, `PA_PROVIDER_CREDENTIAL_MODE` | Chat Completions 호환 API는 `chat_completions`, `bearer`를 씁니다. Generate Content API는 `generate_content`와 제공자가 요구하는 `bearer` 또는 `api_key_header`를 씁니다. |
    | `PROMPT_AIRLOCK_TOKEN`, `PA_ORIGIN_TOKEN_SHA256` | `docker run --rm --network none pjjpjj111/prompt-airlock:latest issue-token librechat` 한 번으로 받은 토큰과 SHA-256을 넣습니다. |

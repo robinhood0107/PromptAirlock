@@ -76,6 +76,13 @@ test('Portainer 앱 주소와 포트의 기본값이 일치하고 수신 주소�
   assert.match(env, /^PA_WEB_PORT=3080$/m);
 });
 
+test('Portainer 스택은 세 가지 이미지 태그를 직접 사용한다', () => {
+  const stack = readFileSync(new URL('../../deploy/librechat/compose.portainer.yaml', import.meta.url), 'utf8');
+  const images = [...stack.matchAll(/^    image: (\S+)$/gm)].map(([, image]) => image);
+  assert.equal(images.length, 7);
+  assert.deepEqual([...new Set(images)].sort(), ['librechat/librechat:v0.8.9', 'mongo:8.0.40', 'pjjpjj111/prompt-airlock:latest']);
+});
+
 test('Portainer 자격 발급, 만료와 입력 오류를 합성 자격으로 확인한다', async () => {
   const stack = readFileSync(new URL('../../deploy/librechat/compose.portainer.yaml', import.meta.url), 'utf8');
   const script = stack.match(/^  gateway-credential:\r?\n[\s\S]*?^    command:\r?\n      - \|\r?\n([\s\S]*?)^        main\(\)\.catch/m)[1]

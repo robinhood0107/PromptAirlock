@@ -1,14 +1,12 @@
 # Portainer의 Docker Standalone 환경에서 사용하는 단일 스택입니다.
 services:
   api:
-    image: ${PA_LIBRECHAT_REPO:-docker.io/librechat/librechat}:v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b
+    image: librechat/librechat:v0.8.9
     restart: unless-stopped
     network_mode: host
     depends_on:
-      mongodb:
-        condition: service_healthy
-      gateway:
-        condition: service_healthy
+      mongodb: {condition: service_healthy}
+      gateway: {condition: service_healthy}
     environment:
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
       CREDS_IV: ${CREDS_IV:?set CREDS_IV}
@@ -27,20 +25,18 @@ services:
       RUM_ENABLED: "false"
       SCARF_ANALYTICS: "false"
     configs:
-      - source: librechat_config
-        target: /app/librechat.yaml
+      - {source: librechat_config, target: /app/librechat.yaml}
     volumes:
       - "${PA_DATA_ROOT:-app_trust}${PA_DATA_ROOT:+/app-trust}:/run/librechat/trust:ro"
       - "${PA_DATA_ROOT:-librechat_uploads}${PA_DATA_ROOT:+/uploads}:/app/uploads"
 
   mongodb:
-    image: docker.io/library/mongo:8.0.40@sha256:a41c17abd625b1417858c7c316906cf295f219a8d2fa19340b96be04b3233908
+    image: mongo:8.0.40
     restart: unless-stopped
     network_mode: host
     command: ["mongod", "--bind_ip", "127.0.0.1", "--port", "27017", "--auth"]
     environment:
       LIBRECHAT_DB_PASSWORD: ${MONGO_APP_PASSWORD:?set MONGO_APP_PASSWORD}
-      LIBRECHAT_DB_USER: librechat
       MONGO_INITDB_DATABASE: LibreChat
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set MONGO_ROOT_PASSWORD}
       MONGO_INITDB_ROOT_USERNAME: root
@@ -51,13 +47,12 @@ services:
       retries: 24
       start_period: 10s
     configs:
-      - source: mongo_init
-        target: /docker-entrypoint-initdb.d/10-create-app-user.js
+      - {source: mongo_init, target: /docker-entrypoint-initdb.d/10-create-app-user.js}
     volumes:
       - "${PA_DATA_ROOT:-mongodb_data}${PA_DATA_ROOT:+/mongo}:/data/db"
 
   gateway:
-    image: docker.io/pjjpjj111/prompt-airlock:latest
+    image: pjjpjj111/prompt-airlock:latest
     restart: unless-stopped
     network_mode: host
     cap_drop: [ALL]
@@ -67,13 +62,9 @@ services:
       - /tmp:rw,nosuid,nodev,noexec,size=64m
     working_dir: /var/lib/prompt-airlock
     depends_on:
-      gateway-config:
-        condition: service_completed_successfully
-        restart: true
-      gateway-models:
-        condition: service_completed_successfully
-      gateway-credential:
-        condition: service_healthy
+      gateway-config: {condition: service_completed_successfully, restart: true}
+      gateway-models: {condition: service_completed_successfully}
+      gateway-credential: {condition: service_healthy}
     environment:
       PA_GATEWAY_MANAGED_CONFIG: "1"
     volumes:
@@ -82,8 +73,7 @@ services:
         source: provider_credential
         target: /run/provider-credential
         read_only: true
-        volume:
-          nocopy: true
+        volume: {nocopy: true}
       - "${PA_DATA_ROOT:-gateway_models}${PA_DATA_ROOT:+/models}:/opt/prompt-airlock/share/models:ro"
       - "${PA_DATA_ROOT:-gateway_runtime}${PA_DATA_ROOT:+/gateway-runtime}:/var/lib/prompt-airlock"
       - "${PA_DATA_ROOT:-gateway_audit}${PA_DATA_ROOT:+/gateway-audit}:/var/lib/prompt-airlock/audit"
@@ -96,7 +86,7 @@ services:
 
   # Docker가 새로 만든 볼륨의 최상위 디렉터리만 앱 계정에 넘깁니다.
   gateway-volumes:
-    image: docker.io/library/mongo:8.0.40@sha256:a41c17abd625b1417858c7c316906cf295f219a8d2fa19340b96be04b3233908
+    image: mongo:8.0.40
     user: "0:0"
     network_mode: none
     read_only: true
@@ -121,14 +111,13 @@ services:
 
   # 설정과 로컬 TLS 자료를 먼저 준비한 뒤, Gateway를 읽기 전용으로 실행합니다.
   gateway-config:
-    image: docker.io/library/mongo:8.0.40@sha256:a41c17abd625b1417858c7c316906cf295f219a8d2fa19340b96be04b3233908
+    image: mongo:8.0.40
     user: "1000:1000"
     network_mode: none
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     depends_on:
-      gateway-volumes:
-        condition: service_completed_successfully
+      gateway-volumes: {condition: service_completed_successfully}
     entrypoint: ["/bin/sh", "-euc"]
     command:
       - |
@@ -155,9 +144,8 @@ services:
           app_ca=/seed/certs/ca.pem
         fi
         test -s "$$app_ca"
-        if [ ! -e /seed/certs/provider-ca.pem ]; then
+        test -e /seed/certs/provider-ca.pem ||
           install -m 0644 /etc/ssl/certs/ca-certificates.crt /seed/certs/provider-ca.pem
-        fi
         install -m 0644 "$$app_ca" /app-trust/ca.pem
         staged=$$(mktemp /seed/.config.XXXXXX)
         if ! { install -m 0600 /staged/gateway.json "$$staged" && mv -f "$$staged" /seed/config.json; }; then
@@ -165,15 +153,14 @@ services:
           exit 1
         fi
     configs:
-      - source: gateway_config
-        target: /staged/gateway.json
+      - {source: gateway_config, target: /staged/gateway.json}
     volumes:
       - "${PA_DATA_ROOT:-gateway_input}${PA_DATA_ROOT:+/gateway-input}:/seed"
       - "${PA_DATA_ROOT:-gateway_runtime}${PA_DATA_ROOT:+/gateway-runtime}:/existing:ro"
       - "${PA_DATA_ROOT:-app_trust}${PA_DATA_ROOT:+/app-trust}:/app-trust"
 
   gateway-credential:
-    image: ${PA_LIBRECHAT_REPO:-docker.io/librechat/librechat}:v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b
+    image: librechat/librechat:v0.8.9
     user: "1000:1000"
     read_only: true
     cap_drop: [ALL]
@@ -182,8 +169,7 @@ services:
       - /tmp:rw,nosuid,nodev,noexec,size=16m
     restart: unless-stopped
     depends_on:
-      gateway-config:
-        condition: service_completed_successfully
+      gateway-config: {condition: service_completed_successfully}
     environment:
       PA_PROVIDER_API_KEY: "${PA_PROVIDER_API_KEY:-}"
       PA_VERTEX_JSON: "${PA_VERTEX_JSON:-}"
@@ -294,8 +280,7 @@ services:
       - type: volume
         source: provider_credential
         target: /credentials
-        volume:
-          nocopy: true
+        volume: {nocopy: true}
     healthcheck:
       test:
         - CMD
@@ -315,14 +300,13 @@ services:
 
   # 원본 배포처에서 받을 때도 빌드와 동일한 고정 커밋과 해시를 검사합니다.
   gateway-models:
-    image: ${PA_LIBRECHAT_REPO:-docker.io/librechat/librechat}:v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b
+    image: librechat/librechat:v0.8.9
     user: "1000:1000"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     depends_on:
-      gateway-volumes:
-        condition: service_completed_successfully
+      gateway-volumes: {condition: service_completed_successfully}
     environment:
       PA_FETCH_MODELS: ${PA_FETCH_MODELS:-false}
     entrypoint: ["/bin/sh", "-euc"]
@@ -381,17 +365,11 @@ configs:
             apiKey: '$${PROMPT_AIRLOCK_TOKEN}'
             baseURL: 'https://127.0.0.1:18743/v1'
             models:
-              default:
-                - prompt-airlock
+              default: [prompt-airlock]
               fetch: false
             titleConvo: false
-            dropParams:
-              - stream
-              - user
-              - frequency_penalty
-              - presence_penalty
-            addParams:
-              maxRetries: 0
+            dropParams: [stream, user, frequency_penalty, presence_penalty]
+            addParams: {maxRetries: 0}
       modelSpecs:
         prioritize: true
         list:
@@ -405,8 +383,7 @@ configs:
       fileConfig:
         endpoints:
           custom:
-            defaultLLMDeliveryPath:
-              fallback: provider
+            defaultLLMDeliveryPath: {fallback: provider}
             supportedMimeTypes:
               - '^(text\/(x-c|x-csharp|tab-separated-values|x-c\+\+|x-h|x-java|html|markdown|x-php|x-python|x-script\.python|x-ruby|x-tex|plain|css|vtt|javascript|csv|xml|calendar))$'
               - '^application\/(vnd\.ms-excel|msexcel|x-msexcel|x-ms-excel|x-excel|x-dos_ms_excel|xls|x-xls|vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet)$'
@@ -419,22 +396,17 @@ configs:
               - '^application\/(x-hwp|haansofthwp|haansofthwpx)$'
   mongo_init:
     content: |
-      const appUser = process.env.LIBRECHAT_DB_USER;
-      const appPassword = process.env.LIBRECHAT_DB_PASSWORD;
-      if (!appUser || !appPassword) {
-        throw new Error("LibreChat database credentials are missing");
-      }
+      const pwd = process.env.LIBRECHAT_DB_PASSWORD;
+      if (!pwd) throw new Error("LibreChat database password is missing");
       db.getSiblingDB("LibreChat").createUser({
-        user: appUser,
-        pwd: appPassword,
+        user: "librechat", pwd,
         roles: [{ role: "readWrite", db: "LibreChat" }],
       });
   gateway_config:
     content: |
       {
         "listen": {
-          "address": "127.0.0.1",
-          "port": 18743,
+          "address": "127.0.0.1", "port": 18743,
           "certificate_chain": "certs/server.pem",
           "private_key": "certs/server.key"
         },
@@ -447,11 +419,8 @@ configs:
           "model": "${PA_PROVIDER_MODEL:?set PA_PROVIDER_MODEL}",
           "rate_limit_retries": 5
         },
-        "origins": [{
-          "name": "librechat",
-          "token_sha256": "${PA_ORIGIN_TOKEN_SHA256:?set PA_ORIGIN_TOKEN_SHA256}",
-          "grade_policy": "o-only"
-        }],
+        "origins": [{"name": "librechat", "grade_policy": "o-only",
+          "token_sha256": "${PA_ORIGIN_TOKEN_SHA256:?set PA_ORIGIN_TOKEN_SHA256}"}],
         "internal_terms": [],
         "output_token_cap": 4096,
         "compat": {"chat_app": true}
