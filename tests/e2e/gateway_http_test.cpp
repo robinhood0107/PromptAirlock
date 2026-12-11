@@ -424,6 +424,38 @@ TEST_F(GatewayHttp, FileTextRoundTripProtectsContentsAndDoesNotExposeFilename) {
     EXPECT_EQ(audit.find(phone), std::string::npos);
 }
 
+#ifdef PA_TEST_WITH_PDFIUM
+TEST_F(GatewayHttp, ContractPdfFollowUpRetainsQuantityAndProtectsHistory) {
+    const std::string address = "role3@example.test";
+    const std::string contract = pa_test::pdf::page_pdf("BT /F1 12 Tf 50 740 Td (Contract R3-303) Tj "
+        "0 -22 Td (Contact: role3@example.test) Tj 0 -22 Td (Delivery: 17 units) Tj ET");
+    auto request = file_request("contract.pdf", contract);
+    request["messages"][0]["content"][0]["text"] = "계약 번호 R3-303과 납품 수량을 확인해 주세요.";
+    const auto initial = post_json(request);
+    ASSERT_EQ(initial.status, 200U) << initial.body.dump();
+
+    const auto& previous_message = initial.body["choices"][0]["message"];
+    const auto& answer = previous_message["content"].get_ref<const std::string&>();
+    EXPECT_NE(answer.find(address), std::string::npos);
+    EXPECT_EQ(answer.find(address + "Delivery"), std::string::npos);
+    request["messages"].push_back(previous_message);
+    request["messages"].push_back({{"role", "user"}, {"content", "업체는 12개를 보냈고 남은 5개는 출고 일정을 조율 중이라고 합니다. "
+        "창고에서 수량과 검수 서류를 아직 확인하지 않았습니다. 계약 번호와 수량을 포함해 팀장님께 공유할 다섯 줄을 작성해 주세요."}});
+    const auto follow_up = post_json(request);
+    EXPECT_EQ(follow_up.status, 200U) << follow_up.body.dump();
+
+    const auto sent = mock_->received();
+    ASSERT_EQ(sent.size(), 2U);
+    for (const auto& body : sent) {
+        EXPECT_EQ(body.find(address), std::string::npos);
+        EXPECT_EQ(body.find("file_data"), std::string::npos);
+        EXPECT_NE(body.find("Delivery: 17 units"), std::string::npos);
+    }
+    EXPECT_NE(sent.back().find("12개"), std::string::npos);
+    EXPECT_NE(sent.back().find("5개"), std::string::npos);
+}
+#endif
+
 TEST_F(GatewayHttp, FileJoinsFlowParagraphsButKeepsTableCellsSeparate) {
     const auto blocked = post_json(file_request("joined.txt", "주민번호:900101\n1234567"));
     EXPECT_EQ(blocked.status, 400U);

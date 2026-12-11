@@ -68,7 +68,7 @@ void append_utf16(std::string& out, const Unit& unit, std::size_t n) {
 // 쪽 글자. 줄 끝 하이픈으로 이어진 낱말은 PDFium 이 하이픈과 줄바꿈을 지우고 표시해 두므로 하이픈을 되돌린다
 // ("900101-" 줄바꿈 "1234567" 이 "9001011234567" 처럼 붙어 나오지 않게, #234). 대응표 없는 글자는 대체 문자로.
 // 단서 없이 줄이 끊긴 번호·이메일(로드맵 11.5-4): 앞 줄 끝이 쪽 글자의 오른쪽 끝까지 차고 다음 줄이 왼쪽 끝에서 시작하면
-// 문단 안 자동 줄넘김으로 보고, 양쪽 글자가 번호·주소 글자일 때만 줄바꿈을 지운다. 표 칸은 오른쪽 끝에 닿지 않아 잇지 않는다.
+// 문단 안 자동 줄넘김으로 보고, 양쪽 글자가 번호·주소 글자일 때만 줄바꿈을 지운다. 넓게 떨어진 별도 항목도 잇지 않는다.
 std::vector<bool> soft_wraps(fpdf_textpage_t__* text, int count) {
     struct Box {
         double left = 0, right = 0, bottom = 0, top = 0;
@@ -94,6 +94,14 @@ std::vector<bool> soft_wraps(fpdf_textpage_t__* text, int count) {
         return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '@' || c == '.' ||
                c == '-' || c == '_';
     };
+    const auto letter = [](unsigned int c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+    const auto starts_field = [&](int i) {
+        const auto first = FPDFText_GetUnicode(text, i);
+        if (first < 'A' || first > 'Z') return false;
+        ++i;
+        while (i < count && letter(FPDFText_GetUnicode(text, i))) ++i;
+        return i + 1 < count && FPDFText_GetUnicode(text, i) == ':' && FPDFText_GetUnicode(text, i + 1) == ' ';
+    };
     std::vector<bool> skip(size, false);
     for (int i = 0; i < count; ++i) {
         const auto c = FPDFText_GetUnicode(text, i);
@@ -107,6 +115,11 @@ std::vector<bool> soft_wraps(fpdf_textpage_t__* text, int count) {
         const auto& b = boxes[static_cast<std::size_t>(n)];
         const double tolerance = 1.5 * std::max(a.right - a.left, b.right - b.left);  // 글자 하나 반 너비
         if (b.top > a.bottom || page_right - a.right > tolerance || b.left - page_left > tolerance) continue;
+        // 줄 사이 여백이 글자 높이보다 크고 새 줄이 '항목명: 값'으로 시작하면 항목 사이 줄바꿈을 남긴다.
+        if (a.bottom - b.top > std::max(a.top - a.bottom, b.top - b.bottom) && p > 0 &&
+            letter(FPDFText_GetUnicode(text, p)) && letter(FPDFText_GetUnicode(text, p - 1)) && starts_field(n)) {
+            continue;
+        }
         for (int k = p + 1; k < n; ++k) skip[static_cast<std::size_t>(k)] = true;
     }
     return skip;

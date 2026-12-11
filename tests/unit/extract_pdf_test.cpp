@@ -48,6 +48,20 @@ TEST(ExtractPdf, SoftWrappedNumberAndEmailAreJoined) {
     EXPECT_NE(text.find("kim@mail.\nexample.org"), std::string::npos) << text;  // 오른쪽 끝에 닿지 않은 줄
 }
 
+TEST(ExtractPdf, ContractKeepsTheEmailAndDeliveryOnSeparateLines) {
+    const auto doc = run(page_pdf("BT /F1 12 Tf 50 740 Td (Contract R3-303) Tj "
+                                  "0 -22 Td (Contact: role3@example.test) Tj 0 -22 Td (Delivery: 17 units) Tj ET"));
+    ASSERT_TRUE(doc) << ex::error_name(doc.error());
+    EXPECT_EQ(doc->blocks.at(0).text, "Contract R3-303\nContact: role3@example.test\nDelivery: 17 units");
+}
+
+TEST(ExtractPdf, IncompleteEmailStillJoinsAcrossAWideGap) {
+    const auto doc = run(page_pdf("BT /F1 12 Tf 50 740 Td (Contact: staff@example.t) Tj "
+                                  "0 -22 Td (EST: note) Tj ET"));
+    ASSERT_TRUE(doc) << ex::error_name(doc.error());
+    EXPECT_EQ(doc->blocks.at(0).text, "Contact: staff@example.tEST: note");
+}
+
 // 표 칸처럼 오른쪽 끝에 닿지 않은 줄은 잇지 않는다.
 TEST(ExtractPdf, ShortLinesAreNotJoined) {
     const auto doc = run(page_pdf("BT /F1 12 Tf 72 712 Td (900101) Tj 0 -14 Td (1234567) Tj "
