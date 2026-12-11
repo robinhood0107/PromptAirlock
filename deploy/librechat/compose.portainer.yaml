@@ -1,9 +1,4 @@
 # Portainer의 Docker Standalone 환경에서 사용하는 단일 스택입니다.
-x-existing-bind: &existing-bind
-  type: bind
-  bind:
-    create_host_path: false
-
 services:
   api:
     image: ${PA_LIBRECHAT_REPO:?set the LibreChat repository from compose.yaml}:v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b
@@ -35,13 +30,17 @@ services:
       - source: librechat_config
         target: /app/librechat.yaml
     volumes:
-      - <<: *existing-bind
+      - type: bind
         source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/gateway-input/certs/ca.pem
         target: /run/librechat/gateway-ca.pem
         read_only: true
-      - <<: *existing-bind
+        bind:
+          create_host_path: false
+      - type: bind
         source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/uploads
         target: /app/uploads
+        bind:
+          create_host_path: false
 
   mongodb:
     image: mongo:8.0.40@sha256:a41c17abd625b1417858c7c316906cf295f219a8d2fa19340b96be04b3233908
@@ -64,9 +63,11 @@ services:
       - source: mongo_init
         target: /docker-entrypoint-initdb.d/10-create-app-user.js
     volumes:
-      - <<: *existing-bind
+      - type: bind
         source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/mongo
         target: /data/db
+        bind:
+          create_host_path: false
 
   gateway:
     image: pjjpjj111/prompt-airlock:latest
@@ -85,20 +86,28 @@ services:
     environment:
       PA_GATEWAY_MANAGED_CONFIG: "1"
     volumes:
-      - <<: *existing-bind
+      - type: bind
         source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/gateway-input
         target: /run/prompt-airlock
         read_only: true
-      - <<: *existing-bind
+        bind:
+          create_host_path: false
+      - type: bind
         source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/models
         target: /opt/prompt-airlock/share/models
         read_only: true
-      - <<: *existing-bind
+        bind:
+          create_host_path: false
+      - type: bind
         source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/gateway-runtime
         target: /var/lib/prompt-airlock
-      - <<: *existing-bind
+        bind:
+          create_host_path: false
+      - type: bind
         source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/gateway-audit
         target: /var/lib/prompt-airlock/audit
+        bind:
+          create_host_path: false
     healthcheck:
       test: ["CMD", "/opt/prompt-airlock/bin/prompt-airlock", "check", "/var/lib/prompt-airlock/config.json"]
       interval: 15s
@@ -124,9 +133,11 @@ services:
       - source: gateway_config
         target: /staged/gateway.json
     volumes:
-      - <<: *existing-bind
+      - type: bind
         source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/gateway-input
         target: /seed
+        bind:
+          create_host_path: false
 
 configs:
   librechat_config:

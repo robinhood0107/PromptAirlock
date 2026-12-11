@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { checkVersions, inspectLinks } from './check-repo-contracts.mjs';
 
@@ -24,4 +25,14 @@ test('CMake·vcpkg·Cargo 표기와 잠금 파일 버전을 대조한다', () =>
   assert.equal(checkVersions((name) => data[name]), '0.1.0');
   data['vault/Cargo.lock'] = data['vault/Cargo.lock'].replace('0.1.0', '0.2.0');
   assert.throws(() => checkVersions((name) => data[name]), /manifest_version/);
+});
+
+test('Portainer 스택은 각 볼륨에 바인드 유형을 명시한다', () => {
+  const file = new URL('../../deploy/librechat/compose.portainer.yaml', import.meta.url);
+  const stack = readFileSync(file, 'utf8');
+  assert.doesNotMatch(stack, /^\s*(?:-\s+)?<<:/m);
+  const volumeBlocks = stack.matchAll(/^    volumes:\r?\n((?:^ {6,}[^\r\n]+\r?\n)+)/gm);
+  const entries = [...volumeBlocks].flatMap(([, block]) => [...block.matchAll(/^      - (.+)$/gm)]);
+  assert.equal(entries.length, 8);
+  for (const [, entry] of entries) assert.equal(entry, 'type: bind');
 });
