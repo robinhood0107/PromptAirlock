@@ -31,6 +31,7 @@ Cargo.lock text eol=lf
 tools/pdfium/license-files.list text eol=lf
 # 통합 패치는 빈 문맥 줄에도 접두 공백을 포함한다.
 examples/librechat/approval.patch text eol=lf whitespace=-blank-at-eol
+examples/librechat/personal.patch text eol=lf whitespace=-blank-at-eol
 examples/librechat/Dockerfile.approval text eol=lf
 examples/librechat/LICENSE.LibreChat text eol=lf
 examples/librechat/librechat.approval.yaml text eol=lf

@@ -1,0 +1,8 @@
+ARG PA_LIBRECHAT_BUILD_IMAGE
+FROM ${PA_LIBRECHAT_BUILD_IMAGE}
+
+USER root
+RUN mkdir -p /app/uploads /app/api/logs /app/data \
+    && chown 1000:1000 /app/uploads /app/api/logs /app/data
+ENV HOME=/home/node
+USER 1000:1000

@@ -1,0 +1,37 @@
+[
+  {
+    "endpoint": "Prompt Airlock Personal Chat",
+    "origin": "https://chat-provider.example.test",
+    "protocol": "chat_completions",
+    "catalog": "/v1/models",
+    "generate": "/v1/chat/completions",
+    "models": ["approved-chat-model"]
+  },
+  {
+    "endpoint": "Prompt Airlock Personal Content",
+    "origin": "https://content-provider.example.test",
+    "protocol": "generate_content",
+    "credentialMode": "api_key_header",
+    "catalog": "/v1beta/models",
+    "generate": "/v1beta/models/{model}:generateContent",
+    "models": ["approved-content-model"]
+  },
+  {
+    "endpoint": "Prompt Airlock Personal Messages",
+    "origin": "https://messages-provider.example.test",
+    "protocol": "messages",
+    "versionHeader": "provider-version",
+    "apiVersion": "2023-06-01",
+    "catalog": "/v1/models",
+    "generate": "/v1/messages",
+    "models": ["approved-message-model"]
+  },
+  {
+    "endpoint": "Prompt Airlock Personal Cloud",
+    "origin": "https://aiplatform.googleapis.com",
+    "protocol": "generate_content",
+    "credentialMode": "api_key_header",
+    "generate": "/v1/publishers/google/models/{model}:generateContent",
+    "models": ["approved-cloud-model"]
+  }
+]
