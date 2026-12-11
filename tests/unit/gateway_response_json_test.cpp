@@ -102,6 +102,22 @@ TEST(GatewayResponseJson, ReadsGeneratedContentAndMapsItsFinishStatus) {
     EXPECT_EQ(limited->finish_reason, "length");
 }
 
+TEST(GatewayResponseJson, IgnoresGeneratedThoughtSignatureOnTextOnlyAnswer) {
+    const auto parsed = gw::parse_provider_answer(
+        generated_answer({{"text", "답입니다"}, {"thoughtSignature", "c3ludGhldGlj"}}).dump(),
+        gw::ProviderProtocol::GenerateContent);
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->content.view(), "답입니다");
+    EXPECT_EQ(parsed->finish_reason, "stop");
+
+    const auto non_string = generated_answer({{"text", "답입니다"}, {"thoughtSignature", json::object()}});
+    EXPECT_EQ(gw::parse_provider_answer(non_string.dump(), gw::ProviderProtocol::GenerateContent).error(),
+              gw::AnswerError::Forbidden);
+    const auto tool = generated_answer({{"functionCall", {{"name", "tool"}}}, {"thoughtSignature", "c3ludGhldGlj"}});
+    EXPECT_EQ(gw::parse_provider_answer(tool.dump(), gw::ProviderProtocol::GenerateContent).error(),
+              gw::AnswerError::Forbidden);
+}
+
 TEST(GatewayResponseJson, ReadsMessagesAndMapsItsFinishStatus) {
     const auto parsed = gw::parse_provider_answer(messages_answer().dump(), gw::ProviderProtocol::Messages);
     ASSERT_TRUE(parsed.has_value());

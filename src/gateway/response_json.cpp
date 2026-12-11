@@ -95,7 +95,8 @@ public:
                                    parent_at({"candidates", "0", "content", "parts", "0"});
         const bool message_part = protocol_ == ProviderProtocol::Messages && parent_at({"content", "0"});
         top.key = name;
-        if (generate_part && name != "text") return fail(AnswerError::Forbidden);
+        // 불투명한 추론 서명은 문자열 형식만 확인하고 답변과 대화 이력에서 제외합니다.
+        if (generate_part && name != "text" && name != "thoughtSignature") return fail(AnswerError::Forbidden);
         if (message_part && name != "type" && name != "text") return fail(AnswerError::Forbidden);
         return true;
     }
@@ -179,6 +180,10 @@ private:
         step();
         if (forbidden_here()) return fail(AnswerError::Forbidden);
         if (protocol_ == ProviderProtocol::Messages && !string_value && at({"content", "0", "type"})) {
+            return fail(AnswerError::Forbidden);
+        }
+        if (protocol_ == ProviderProtocol::GenerateContent && !string_value &&
+            at({"candidates", "0", "content", "parts", "0", "thoughtSignature"})) {
             return fail(AnswerError::Forbidden);
         }
         return true;
