@@ -69,7 +69,7 @@ services:
       retries: 4
       start_period: 30s
 
-  # Docker가 새로 만든 볼륨의 최상위 디렉터리만 앱 계정에 넘깁니다.
+  # 앱 계정에는 지정된 저장 경로의 최상위 디렉터리만 넘깁니다.
   gateway-volumes:
     image: pjjpjj111/prompt-airlock:latest
     user: "0:0"
@@ -80,16 +80,22 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       PA_DATA_ROOT: "${PA_DATA_ROOT:-}"
-    entrypoint: [/bin/sh, /opt/prompt-airlock/portainer/prepare.sh]
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        if [ -n "$$PA_DATA_ROOT" ]; then
+          chown 1000:1000 /owned/input /owned/trust /owned/runtime /owned/audit /owned/models /owned/uploads
+        fi
+        exec /bin/sh /opt/prompt-airlock/portainer/prepare.sh
     volumes:
       - portainer_assets:/assets
       - db_auth:/db-auth
-      - gateway_input:/owned/input
-      - app_trust:/owned/trust
-      - gateway_runtime:/owned/runtime
-      - gateway_audit:/owned/audit
-      - gateway_models:/owned/models
-      - librechat_uploads:/owned/uploads
+      - "${PA_DATA_ROOT:-gateway_input}${PA_DATA_ROOT:+/gateway-input}:/owned/input"
+      - "${PA_DATA_ROOT:-app_trust}${PA_DATA_ROOT:+/app-trust}:/owned/trust"
+      - "${PA_DATA_ROOT:-gateway_runtime}${PA_DATA_ROOT:+/gateway-runtime}:/owned/runtime"
+      - "${PA_DATA_ROOT:-gateway_audit}${PA_DATA_ROOT:+/gateway-audit}:/owned/audit"
+      - "${PA_DATA_ROOT:-gateway_models}${PA_DATA_ROOT:+/models}:/owned/models"
+      - "${PA_DATA_ROOT:-librechat_uploads}${PA_DATA_ROOT:+/uploads}:/owned/uploads"
 
   gateway-tls:
     image: ${PA_MONGO_IMAGE:-mongo:8.0.40}
@@ -99,8 +105,37 @@ services:
     security_opt: ["no-new-privileges:true"]
     depends_on:
       gateway-volumes: {condition: service_completed_successfully}
-    entrypoint: [/bin/sh, /assets/tls.sh]
-    command: [/bin/true]
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        fail() { echo "gateway-tls: $$1" >&2; exit 1; }
+        command -v openssl >/dev/null || fail 'OpenSSL is missing from the MongoDB image.'
+        [ -w /seed ] && [ -w /app-trust ] ||
+          fail 'gateway-input and app-trust must be writable by UID 1000.'
+        if [ -f /existing/.runtime-seeded ]; then
+          [ -s /existing/certs/ca.pem ] || fail 'The initialized gateway-runtime is missing its CA. Restore it from backup.'
+        else
+          cert=/seed/certs/server.pem
+          key=/seed/certs/server.key
+          ca=/seed/certs/ca.pem
+          if [ -e "$$cert" ] || [ -e "$$key" ] || [ -e "$$ca" ]; then
+            [ -s "$$cert" ] && [ -s "$$key" ] || fail 'The TLS certificate and key are incomplete. Restore the original pair.'
+            if [ ! -s "$$ca" ]; then
+              [ ! -L "$$ca" ] &&
+                [ "$$(openssl x509 -in "$$cert" -noout -subject -nameopt RFC2253)" = 'subject=CN=prompt-airlock' ] &&
+                openssl verify -check_ss_sig -verify_ip 127.0.0.1 -CAfile "$$cert" "$$cert" >/dev/null 2>&1 &&
+                cert_key=$$(openssl x509 -in "$$cert" -pubkey -noout) &&
+                [ "$$cert_key" = "$$(openssl pkey -in "$$key" -passin pass: -pubout)" ] &&
+                { [ ! -e /app-trust/ca.pem ] || cmp -s "$$cert" /app-trust/ca.pem; } ||
+                fail 'CA recovery requires the original matching, self-signed stack certificate and key.'
+              staged=$$(mktemp /seed/certs/.ca.XXXXXX)
+              trap 'rm -f "$$staged"' EXIT
+              install -m 0644 "$$cert" "$$staged" && mv -f "$$staged" "$$ca" || fail 'Cannot restore the CA in gateway-input/certs.'
+              echo 'gateway-tls: restored the original stack CA.'
+            fi
+          fi
+        fi
+        /bin/sh /assets/tls.sh /bin/true || fail 'TLS initialization failed. Check earlier errors and the existing certificate files.'
     volumes:
       - portainer_assets:/assets:ro
       - "${PA_DATA_ROOT:-gateway_input}${PA_DATA_ROOT:+/gateway-input}:/seed"
@@ -178,7 +213,37 @@ services:
       gateway-volumes: {condition: service_completed_successfully}
     environment:
       PA_FETCH_MODELS: ${PA_FETCH_MODELS:-true}
-    entrypoint: [/bin/sh, /assets/models.sh]
+      PA_MODEL_BACKUP_URL: ${PA_MODEL_BACKUP_URL:-}
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        archive=/models/prompt-airlock-ner.tar.gz
+        if [ ! -f "$$archive" ] && [ -z "$$PA_MODEL_BACKUP_URL" ]; then
+          exec /bin/sh /assets/models.sh
+        fi
+        if PA_FETCH_MODELS=false /bin/sh /assets/models.sh >/dev/null 2>&1; then exit 0; fi
+        if [ ! -f "$$archive" ] && [ "$$PA_FETCH_MODELS" = true ] && /bin/sh /assets/models.sh; then exit 0; fi
+
+        stage=$$(mktemp -d /models/.backup.XXXXXX)
+        trap 'rm -rf "$$stage"' EXIT
+        if [ ! -f "$$archive" ]; then
+          case "$$PA_MODEL_BACKUP_URL" in
+            https://*) ;;
+            *) echo 'Model backup URL must use HTTPS.' >&2; exit 1 ;;
+          esac
+          archive="$$stage/prompt-airlock-ner.tar.gz"
+          wget -q -T 60 -O "$$archive" "$$PA_MODEL_BACKUP_URL" ||
+            { echo 'Model backup download failed.' >&2; exit 1; }
+        fi
+        printf '%s  %s\n' 1aca89db2cd74d4ef5afc0c9aa093423af1df862cf86cf152f1e6bf092ef0e2d "$$archive" | sha256sum -c -
+        tar -xzf "$$archive" -C "$$stage"
+        test ! -L /models/ner
+        mkdir -p /models/ner
+        for file in model.onnx tokenizer.json config.json; do
+          chmod 0644 "$$stage/ner/$$file"
+          mv -f "$$stage/ner/$$file" "/models/ner/$$file"
+        done
+        PA_FETCH_MODELS=false /bin/sh /assets/models.sh
     volumes:
       - portainer_assets:/assets:ro
       - "${PA_DATA_ROOT:-gateway_models}${PA_DATA_ROOT:+/models}:/models"

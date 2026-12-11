@@ -32,7 +32,8 @@ PA_DATA_ROOT/
 ```
 
 - 공개 CA를 사용하는 제공자는 폴더를 비워 둡니다. 2단계 환경변수를 넣으면 전용 컨테이너가 자격 전용 메모리 볼륨에 `provider.bin`을 권한 `0600`으로 만듭니다. Docker 호스트의 `local` 볼륨 드라이버가 `tmpfs`를 지원해야 합니다.
-- `PA_FETCH_MODELS=true`이면 시작할 때 고정 커밋에서 모델, 토크나이저, 설정을 받아 SHA-256을 확인하고 `models/ner/`에 저장합니다. 오프라인이면 검증된 설치 묶음의 `share/models/` 내용을 `models/`에 넣고 `PA_FETCH_MODELS=false`로 둡니다.
+- SSH 없이 백업을 설치하려면 File Station에서 `PA_DATA_ROOT` 아래의 `models/`에 검증된 `prompt-airlock-ner.tar.gz`를 업로드합니다. 본 스택에 `PA_FETCH_MODELS=false`를 넣고 갱신하면 `gateway-models`가 압축 파일과 모델의 SHA-256을 검증한 뒤 `models/ner/`에 설치합니다.
+- `PA_FETCH_MODELS=true`를 쓰면 원본 고정 커밋에서 모델을 내려받습니다. 같은 압축 파일을 제공하는 HTTPS 주소가 있다면 `PA_MODEL_BACKUP_URL`을 지정해 원본 실패 때 사용합니다. `PA_FETCH_MODELS=false`이면 원본을 건너뛰고 이 주소를 사용합니다. 검증된 모델이 이미 설치되어 있으면 재사용합니다.
 - 첫 실행에 Gateway 설정, 내부 TLS 인증서와 공개 CA를 생성합니다. 사설 CA를 쓰는 외부 제공자는 `gateway-input/certs/provider-ca.pem`을 추가합니다. 자체 Gateway 인증서를 쓰는 경우 같은 폴더에 `server.pem`, `server.key`, `ca.pem`을 두고 SAN에 `IP:127.0.0.1`을 포함합니다.
 
 처음부터 시작하려면 기존 스택을 중지하고 새 이름의 스택과 빈 저장 위치를 선택합니다. 기존 데이터를 이 구성으로 이관할 때는 첫 배포에 원래 앱·DB 자격을 함께 지정합니다. 앱 자격은 `app-trust/settings.json`, DB 초기화 자격은 `db_auth` 볼륨에 저장되므로 접근을 제한하고 암호화 백업에 포함합니다. 기존 스택을 업데이트할 때는 현재의 `PA_DATA_ROOT` 값과 스택 이름을 유지합니다. 저장 방식을 바꾸면 새 저장 위치에 연결되므로, 기존 계정과 대화를 이어 쓰려면 먼저 데이터를 옮깁니다. Docker 볼륨을 사용하는 스택을 내릴 때는 볼륨 삭제 옵션을 선택하지 않습니다.
@@ -73,6 +74,8 @@ PA_DATA_ROOT/
 LibreChat은 DB와 내부 TLS 인증서 준비가 끝나면 시작합니다. 모델 준비 중에도 로그인 화면을 열 수 있고, 채팅 전송에는 정상 Gateway가 필요합니다. Gateway는 기동할 때 전체 준비 검사를 하고 이후에는 프로세스와 수신 포트를 확인합니다.
 
 MongoDB는 시작 시 복구에 60초의 유예를 두고 로컬 `ping`을 검사합니다. 검사 한 번의 제한은 기본 30초이며 Portainer의 `PA_MONGO_HEALTH_TIMEOUT`으로 조정합니다. 실패 기록만 보려면 NAS에서 `docker inspect --format '{{json .State.Health}}' 스택이름-mongodb-1`을 실행합니다. 전체 Inspect 출력에는 DB 비밀번호가 들어 있습니다.
+
+`gateway-tls`가 종료 코드 1로 끝나면 Portainer에서 `Containers → gateway-tls → Logs`를 엽니다. NAS 폴더의 쓰기 권한, 인증서·키 누락, 초기화된 볼륨의 CA 누락을 구분해 출력합니다. 첫 실행 도중 자동 인증서의 CA만 빠진 경우에는 인증서와 키를 검증해 원래 CA를 복구합니다. 초기화가 끝난 볼륨이나 자체 인증서가 손상된 경우에는 원본 파일을 백업에서 복원한 뒤 스택을 갱신합니다.
 
 초기화 컨테이너의 `Exited (0)`은 정상 완료 기록입니다. 그대로 두어도 되고, 화면에서 정리하려면 스택이 정상 기동한 뒤 `gateway-volumes`, `gateway-tls`, `gateway-config`, `gateway-models` 컨테이너를 삭제합니다. 볼륨은 보존합니다. 다음 스택 배포 때 Compose가 필요한 초기화 컨테이너를 다시 만듭니다.
 

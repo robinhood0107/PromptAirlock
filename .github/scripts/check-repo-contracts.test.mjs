@@ -104,7 +104,7 @@ test('Portainer 스택은 NAS 경로를 생략하면 선언된 Docker 볼륨을 
     assert.match(stack, new RegExp(`^  ${volume}:$`, 'm'));
     return `${volume}/${folder}`;
   });
-  assert.equal(switches.length, 14);
+  assert.equal(switches.length, 20);
   assert.deepEqual([...new Set(sources)].sort(), [
     'app_trust/app-trust', 'gateway_audit/gateway-audit', 'gateway_input/gateway-input',
     'gateway_models/models', 'gateway_runtime/gateway-runtime', 'librechat_uploads/uploads', 'mongodb_data/mongo',
