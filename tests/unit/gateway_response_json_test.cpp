@@ -147,6 +147,24 @@ TEST(GatewayResponseJson, UsesFinalTextAndDiscardsGeneratedThoughtSummaries) {
               gw::AnswerError::Forbidden);
 }
 
+TEST(GatewayResponseJson, ReadsFinalTextAfterProviderManagedCodeExecution) {
+    auto reply = generated_answer({{"text", "계산 계획"}});
+    auto& parts = reply["candidates"][0]["content"]["parts"];
+    parts.push_back({{"executableCode", {{"language", "PYTHON"}, {"code", "print(12 + 5)"}}}});
+    EXPECT_FALSE(gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent));
+    parts.push_back({{"codeExecutionResult", {{"outcome", "OUTCOME_OK"}, {"output", "17"}}}});
+    EXPECT_FALSE(gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent));
+    parts.push_back({{"text", "합계 17개"}});
+    const auto parsed = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
+    ASSERT_TRUE(parsed);
+    EXPECT_EQ(parsed->content.view(), "합계 17개");
+
+    parts[1]["executableCode"] = "not an object";
+    const auto malformed = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
+    ASSERT_FALSE(malformed);
+    EXPECT_EQ(malformed.error(), gw::AnswerError::Forbidden);
+}
+
 TEST(GatewayResponseJson, RejectsNonTextPayloadMixedIntoGeneratedTextPart) {
     for (const auto* key : {"inlineData", "fileData", "functionCall", "functionResponse",
                             "executableCode", "codeExecutionResult", "toolCall", "toolResponse"}) {
