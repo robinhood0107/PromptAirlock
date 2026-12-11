@@ -29,6 +29,7 @@ $OpenSsl = Join-Path $GitRoot 'usr\bin\openssl.exe'
 if ($LASTEXITCODE -ne 0) { throw 'Git for Windows OpenSSL is unavailable' }
 $CertDir = Join-Path $Demo 'certs'
 New-Item -ItemType Directory -Path $CertDir | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $Demo 'secrets') | Out-Null
 $ExtensionLines = @(
   'subjectAltName = IP:127.0.0.1, DNS:localhost',
   'basicConstraints = critical,CA:FALSE',
@@ -52,11 +53,7 @@ CA와 leaf는 이 ACL 제한 디렉터리에만 저장합니다. leaf SAN은 127
 
 ## 사전 점검
 
-실행 전에 아래 명령으로 설정 파싱, 수신·provider TLS 자료, 보호된 HTTPS 자격 증명, 고정 모델 지문, 기관 정책, check 소유 Vault의 준비 상태를 확인할 수 있습니다.
-
-~~~powershell
-prompt-airlock check config.json
-~~~
+아래에서 설정 파일을 만든 뒤 `check`로 설정 파싱, 수신 TLS와 제공자 TLS 자료, 보호된 HTTPS 자격 증명, 모델 지문, 기관 정책, Vault 준비 상태를 확인합니다.
 
 이 명령은 HTTP listener나 audit 파일을 만들지 않으며 provider 연결, CLI 실행, 요청 전송, 응답 검증은 하지 않습니다. provider_connection: not_tested와 provider_transfer: not_tested는 실제 연결·전송 동작을 확인하지 않았다는 뜻입니다. HTTPS provider는 보호된 자격 증명 파일만 읽고, local CLI provider는 설정된 실행 파일의 존재만 확인합니다.
 
@@ -67,6 +64,11 @@ prompt-airlock check config.json
 PowerShell에서 token을 한 번 발급하고 stdout을 보호 파일로 돌립니다. 두 번째 줄의 hash만 `config.json`에 넣고 첫 줄의 원문은 ACL이 제한된 파일에서만 읽습니다.
 
 ```powershell
+$MockCredential = Join-Path $Demo 'secrets\mock-credential'
+$MockKey = & $OpenSsl rand -hex 32
+if ($LASTEXITCODE -ne 0) { throw 'mock credential generation failed' }
+[System.IO.File]::WriteAllText($MockCredential, $MockKey, [System.Text.Encoding]::ASCII)
+Remove-Variable MockKey
 $Issued = Join-Path $Demo 'secrets\issued-once.txt'
 & $App issue-token local-demo > $Issued
 if ($LASTEXITCODE -ne 0) { throw 'origin token generation failed' }
@@ -88,9 +90,11 @@ $PassJson = '{"model":"synthetic","messages":[{"role":"user","content":"Summariz
 $BlockedJson = '{"model":"synthetic","messages":[{"role":"user","content":"Summarize this local check."}],"stream":false}'
 [System.IO.File]::WriteAllText((Join-Path $Demo 'pass.json'), $PassJson, [System.Text.UTF8Encoding]::new($false))
 [System.IO.File]::WriteAllText((Join-Path $Demo 'blocked.json'), $BlockedJson, [System.Text.UTF8Encoding]::new($false))
-& $App protect-credential (Join-Path $Demo 'secrets\mock-credential') (Join-Path $Demo 'secrets\provider.key') > (Join-Path $Demo 'protect-credential.log') 2>&1
+& $App protect-credential $MockCredential (Join-Path $Demo 'secrets\provider.key') > (Join-Path $Demo 'protect-credential.log') 2>&1
 if ($LASTEXITCODE -ne 0) { throw 'provider credential protection failed' }
 Remove-Item -LiteralPath $Issued
+& $App check (Join-Path $Demo 'config.json')
+if ($LASTEXITCODE -ne 0) { throw 'gateway check failed' }
 ```
 
 `request-auth.curl`는 curl이 bearer token을 명령 인자에 넣지 않도록 합니다. `config.json`에는 hash만 저장됩니다. mock용 plain credential은 test server에서만 읽고 Gateway provider credential은 Windows DPAPI로 보호합니다. token·credential은 URL, terminal output, screenshot에 넣지 않습니다.
@@ -115,21 +119,32 @@ foreach ($Name in @('pass', 'blocked')) {
   $Cmd = @('@echo off', $CmdLine, 'exit /b %ERRORLEVEL%')
   [System.IO.File]::WriteAllLines((Join-Path $Demo ($Name + '.tls.cmd')), $Cmd, [System.Text.Encoding]::ASCII)
 }
-Remove-Variable OriginToken,AuthLine,Token
+Remove-Variable OriginToken,AuthLine
 ```
 
 `pass.tls.cmd`와 `blocked.tls.cmd`는 OpenSSL 실행 파일 경로 외에는 각 test 파일 이름만 받습니다. 원문 token은 요청 파일 안에서만 존재하고 OpenSSL이 stdin으로 읽습니다. `-verify_return_error`, `-verify_ip 127.0.0.1`, `-CAfile`을 유지합니다. `-k`, revoke check 해제 옵션, 시스템 certificate import는 사용하지 않습니다.
 
 ## Windows native 첫 요청
 
-PowerShell 창 1에서 mock, 창 2에서 Gateway를 실행합니다.
+위 단계를 실행한 PowerShell 창에서 두 프로그램을 시작합니다. 다른 서비스가 시험용 포트를 사용 중이면 먼저 별도 시험 환경을 준비합니다.
 
 ```powershell
-& $Mock 127.0.0.1 19744 (Join-Path $Demo 'certs\mock.pem') (Join-Path $Demo 'certs\mock.key') (Join-Path $Demo 'secrets\mock-credential') (Join-Path $Demo 'mock-records.jsonl')
-& $App serve (Join-Path $Demo 'config.json')
+if (Get-NetTCPConnection -State Listen -LocalPort 19743,19744 -ErrorAction SilentlyContinue) { throw 'mock ports are in use' }
+$MockProcess = Start-Process -FilePath $Mock -WorkingDirectory $Demo -WindowStyle Hidden -PassThru `
+  -ArgumentList '127.0.0.1','19744','certs/mock.pem','certs/mock.key','secrets/mock-credential','mock-records.jsonl'
+$GatewayProcess = Start-Process -FilePath $App -WorkingDirectory $Demo -WindowStyle Hidden -PassThru `
+  -ArgumentList 'serve','config.json'
+foreach ($Port in 19743,19744) {
+  $Listener = $null
+  for ($Attempt = 0; $Attempt -lt 20 -and -not $Listener; $Attempt++) {
+    $Listener = Get-NetTCPConnection -State Listen -LocalAddress 127.0.0.1 -LocalPort $Port -ErrorAction SilentlyContinue
+    if (-not $Listener) { Start-Sleep -Milliseconds 500 }
+  }
+  if (-not $Listener) { throw 'local test listener is not ready' }
+}
 ```
 
-셋째 창에서 두 request 파일을 OpenSSL의 stdin으로 보냅니다.
+같은 창에서 두 request 파일을 OpenSSL의 stdin으로 보냅니다.
 
 ```powershell
 Push-Location $Demo
@@ -145,6 +160,12 @@ $BlockedDecision = ($BlockedBody | ConvertFrom-Json).prompt_airlock.decision
 $MockCount = (Get-Content (Join-Path $Demo 'mock-records.jsonl') | Measure-Object -Line).Lines
 $RawMarkerCount = (Select-String -LiteralPath (Join-Path $Demo 'mock-records.jsonl') -SimpleMatch 'user@example.test' | Measure-Object).Count
 "pass_http=$PassStatus blocked_http=$BlockedStatus blocked_decision=$BlockedDecision mock_received=$MockCount raw_marker=$RawMarkerCount"
+```
+
+기대 결과는 정상과 차단 HTTP 200, 차단 판정 `blocked`, 모의 모델 수신 1건, 합성 이메일 원문 0건입니다. 시험 뒤 위에서 시작한 프로세스를 정리합니다.
+
+```powershell
+@($GatewayProcess, $MockProcess) | Where-Object { $_ -and -not $_.HasExited } | Stop-Process
 ```
 
 정상 O 요청은 HTTP 200·mock 수신 1건, 이후 C 등급 차단은 HTTP 200 안내·`blocked`·추가 mock 0건이어야 합니다. `raw_marker=0`이면 합성 email 원문은 mock 기록에 없습니다. 응답 본문과 record 내용을 콘솔에 표시하지 않습니다.

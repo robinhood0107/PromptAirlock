@@ -1,0 +1,4 @@
+services:
+  gateway:
+    build: !reset null
+    image: ${PA_GATEWAY_IMAGE_REPO:?set the approved Gateway image repository}@sha256:${PA_GATEWAY_IMAGE_SHA256:?set the approved Gateway image digest}

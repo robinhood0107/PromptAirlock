@@ -19,6 +19,9 @@ try {
       gateway?.environment?.PA_GATEWAY_MANAGED_CONFIG !== '1' || mounts.length !== 1 ||
       mount.type !== 'bind' || mount.read_only !== true || !isAbsolute(mount.source) ||
       !lstatSync(mount.source).isDirectory()) throw new Error('settings');
+  if (gateway.network_mode === 'host' && config.listen?.address !== '127.0.0.1') {
+    throw new Error('bind_address');
+  }
 
   const temp = mkdtempSync(join(mount.source, '.config-render-'));
   const staged = join(temp, 'config.json');
@@ -31,6 +34,7 @@ try {
   }
   console.log('gateway_config_rendered=1');
 } catch (error) {
-  console.error(error.message === 'compose' ? 'gateway_config_render_failed=compose' : 'gateway_config_render_failed=runtime');
+  const stage = ['compose', 'bind_address'].includes(error.message) ? error.message : 'runtime';
+  console.error('gateway_config_render_failed=' + stage);
   process.exitCode = 1;
 }
