@@ -58,7 +58,7 @@ docker build --platform linux/amd64 --pull=false -f "$example_dir/Dockerfile.per
 
 2. `.env`에는 `PA_PERSONAL_LIBRECHAT_IMAGE`, `PA_PERSONAL_GATEWAY_IMAGE`, `PA_PERSONAL_APP_INPUT`, `PA_PERSONAL_GATEWAY_INPUT`을 설정합니다. 운영 이미지는 검증한 digest로 고정합니다. 파일과 인증서는 소스 저장소와 이미지 빌드 경로 밖에 둡니다.
 3. 앱 입력 폴더에 [프로필 예제](../examples/librechat/personal-profiles.example.json)를 참고해 `profiles.json`을 작성합니다. 등록한 제공자의 공식 HTTPS 주소와 텍스트 생성 가능 모델만 허용합니다. 앱과 Gateway 접속에 쓰는 `gateway.token`, 앱 내부 처리기 전용 `broker.token`, `broker.key`, `broker.pem`은 UID 1000만 읽을 수 있게 보호합니다. 인증서는 `127.0.0.1`의 SAN을 포함하고 연결하는 프로세스가 승인한 CA를 사용합니다.
-4. 개인 Gateway 입력 폴더의 [설정 예제](../examples/librechat/personal-gateway.example.json)를 채웁니다. `broker.token`과 같은 값을 제공자 자격 파일에 보호 저장합니다. `gateway.token`에는 관리자 모델과 개인 Gateway를 호출하는 앱 서버용 출처 토큰을 두고, 각 Gateway에 등록한 출처에는 해당 SHA-256을 설정합니다. 개인정보가 담긴 실제 입력은 운영 승인 뒤 연결합니다.
+4. 개인 Gateway 입력 폴더의 [설정 예제](../examples/librechat/personal-gateway.example.json)를 채웁니다. `broker.token`과 같은 값을 제공자 자격 파일에 보호 저장합니다. `gateway.token`에는 관리자 모델과 개인 Gateway를 호출하는 앱 서버용 출처 토큰을 두고, 각 Gateway에 해당 SHA-256을 등록합니다. 이 추가 구성을 쓰는 배치의 `.env`에서는 `PROMPT_AIRLOCK_TOKEN=unused`로 두고 실제 출처 토큰은 파일에서 읽습니다.
 5. 아래 명령으로 로컬에서 기동하고, 관리자 모델이 개인 키 없이 표시되는지와 합성 계정 두 개의 개인 목록이 섞이지 않는지 확인합니다.
 
 ```bash

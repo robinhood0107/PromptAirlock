@@ -7,6 +7,7 @@ services:
     environment:
       PROMPT_AIRLOCK_IN_APP_APPROVAL: "1"
       PROMPT_AIRLOCK_PERSONAL: "1"
+      PROMPT_AIRLOCK_TOKEN: ""
       PROMPT_AIRLOCK_GATEWAY_ORIGIN: https://127.0.0.1:18743
       PROMPT_AIRLOCK_GATEWAY_CA_FILE: /run/librechat/gateway-ca.pem
       PROMPT_AIRLOCK_SOURCE_TOKEN_FILE: /run/personal-app/gateway.token
