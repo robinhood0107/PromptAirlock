@@ -73,6 +73,8 @@ PA_DATA_ROOT/
 
 LibreChat은 DB와 내부 TLS 인증서 준비가 끝나면 시작합니다. 모델 준비 중에도 로그인 화면을 열 수 있고, 채팅 전송에는 정상 Gateway가 필요합니다. Gateway는 기동할 때 전체 준비 검사를 하고 이후에는 프로세스와 수신 포트를 확인합니다.
 
+MongoDB는 시작 시 복구에 60초의 유예를 두고 로컬 `ping`을 검사합니다. 검사 한 번의 제한은 기본 30초이며 Portainer의 `PA_MONGO_HEALTH_TIMEOUT`으로 조정합니다. 실패 기록만 보려면 NAS에서 `docker inspect --format '{{json .State.Health}}' 스택이름-mongodb-1`을 실행합니다. 전체 Inspect 출력에는 DB 비밀번호가 들어 있습니다.
+
 초기화 컨테이너의 `Exited (0)`은 정상 완료 기록입니다. 그대로 두어도 되고, 화면에서 정리하려면 스택이 정상 기동한 뒤 `gateway-volumes`, `gateway-config`, `gateway-models` 세 컨테이너만 삭제합니다. 볼륨은 보존합니다. 다음 스택 배포 때 Compose가 필요한 초기화 컨테이너를 다시 만듭니다.
 
 ## 3. 접속하고 첫 계정을 만듭니다

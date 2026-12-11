@@ -41,11 +41,11 @@ services:
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set MONGO_ROOT_PASSWORD}
       MONGO_INITDB_ROOT_USERNAME: root
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping: 1}).ok ? 0 : 1)"]
-      interval: 5s
-      timeout: 5s
-      retries: 24
-      start_period: 10s
+      test: ["CMD", "mongosh", "--quiet", "--norc", "--host", "127.0.0.1", "--port", "27017", "--eval", "quit(db.adminCommand({ping: 1}).ok ? 0 : 1)"]
+      interval: 15s
+      timeout: ${PA_MONGO_HEALTH_TIMEOUT:-30s}
+      retries: 6
+      start_period: 60s
     configs:
       - {source: mongo_init, target: /docker-entrypoint-initdb.d/10-create-app-user.js}
     volumes:
