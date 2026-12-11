@@ -62,7 +62,7 @@ PA_DATA_ROOT/
    | 방식 | 넣을 환경변수 |
    |---|---|
    | 고정 API 키 | `PA_PROVIDER_API_KEY`에 키 원문을 넣습니다. 제공자에 맞는 `PA_PROVIDER_CREDENTIAL_MODE`를 지정합니다. |
-   | Vertex JSON 전체 | `PA_VERTEX_JSON`에 서비스 계정 JSON을 한 줄로 넣습니다. JSON 문자열 안의 `\n`은 그대로 둡니다. `PA_PROVIDER_CREDENTIAL_MODE=bearer`를 사용합니다. |
+   | Vertex JSON 전체 | 서비스 계정 파일 내용을 `PA_VERTEX_JSON` 값 한 칸에 그대로 붙여 넣습니다. 여러 줄과 키의 줄바꿈은 자동으로 처리합니다. `PA_PROVIDER_CREDENTIAL_MODE=bearer`를 사용합니다. |
    | Vertex 항목별 | JSON에서 `client_email`을 `PA_VERTEX_CLIENT_EMAIL`에, `private_key`를 `PA_VERTEX_PRIVATE_KEY`에 넣습니다. 키 안의 줄바꿈은 `\n`으로 입력해도 됩니다. `PA_PROVIDER_CREDENTIAL_MODE=bearer`를 사용합니다. |
 
    Vertex의 프로젝트, 리전, 모델은 호출 주소인 `PA_PROVIDER_URL`에 지정합니다. `generateContent` API는 `PA_PROVIDER_PROTOCOL=generate_content`를 사용합니다. 재발급 주소는 전용 컨테이너가 고정값을 사용하며, 응답의 유효기간을 보고 만료 전에 `provider.bin`을 교체합니다. Gateway는 다음 요청부터 새 값을 읽습니다. [서비스 계정 토큰 발급](https://developers.google.com/identity/protocols/oauth2/service-account)
@@ -92,4 +92,14 @@ MongoDB는 기동 전에 `mongo` 폴더의 소유자 권한을 맞추고 실제 
 
 LibreChat, Gateway와 MongoDB는 NAS의 루프백에 바인딩됩니다. 새 DB에서는 가입 화면에서 정한 첫 이메일과 암호가 관리자 계정이 됩니다. 가입한 뒤 `ALLOW_REGISTRATION=false`로 바꾸고 스택을 갱신합니다. 이후 계정은 LibreChat 컨테이너에서 `npm run create-user`로 추가하고 `npm run reset-password`로 암호를 재설정합니다.
 
-Vertex 토큰 발급이 실패하면 전용 컨테이너가 기존 파일을 보존하고 다시 시도합니다. 상태가 `unhealthy`로 바뀌면 서비스 계정의 권한과 NAS의 외부 연결, 시간을 확인합니다. MongoDB 비밀번호를 바꿀 때는 DB 내부 자격과 Portainer 환경변수를 함께 갱신합니다.
+Vertex 토큰 발급이 실패하면 `gateway-credential` 로그에서 실패 항목을 확인합니다. 전용 컨테이너는 기존 파일을 보존하고 다시 시도합니다.
+
+| 로그 | 확인할 곳 |
+|---|---|
+| `ENOTFOUND`, `EAI_AGAIN` | NAS와 Docker 컨테이너에서 `oauth2.googleapis.com`의 DNS가 해석되는지 확인합니다. |
+| `timeout`, `ECONNREFUSED`, `ENETUNREACH` | NAS에서 `oauth2.googleapis.com`으로 나가는 HTTPS 443 연결을 확인합니다. |
+| `CERT_` 또는 `UNABLE_TO_` 오류 | NAS 시각과 컨테이너가 받은 TLS 인증서 체인을 확인합니다. |
+| `invalid_grant`, `invalid_client`, `unauthorized_client` | NAS 시간 동기화와 서비스 계정·키 상태를 확인합니다. 시각 차이가 감지되면 초 단위로 표시합니다. |
+| `Provider credential storage is not writable` | Docker가 `provider_credential` 볼륨을 앱 UID 1000이 쓸 수 있는 tmpfs로 연결했는지 확인합니다. |
+
+MongoDB 비밀번호를 바꿀 때는 DB 내부 자격과 Portainer 환경변수를 함께 갱신합니다.

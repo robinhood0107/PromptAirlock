@@ -197,7 +197,44 @@ services:
       PA_VERTEX_CLIENT_EMAIL: "${PA_VERTEX_CLIENT_EMAIL:-}"
       PA_VERTEX_PRIVATE_KEY: "${PA_VERTEX_PRIVATE_KEY:-}"
       PA_PROVIDER_CREDENTIAL_MODE: "${PA_PROVIDER_CREDENTIAL_MODE:-bearer}"
-    entrypoint: [node, /assets/credential.mjs]
+    entrypoint: [node, --input-type=module, --eval]
+    command:
+      - |
+        import { accessSync, constants } from 'node:fs';
+        if (process.env.PA_VERTEX_JSON) {
+          try {
+            let account = JSON.parse(process.env.PA_VERTEX_JSON.trim());
+            if (typeof account === 'string') account = JSON.parse(account.trim());
+            if (typeof account?.private_key !== 'string') throw new Error();
+            account.private_key = account.private_key.replaceAll('\\r\\n', '\n').replaceAll('\\n', '\n');
+            process.env.PA_VERTEX_JSON = JSON.stringify(account);
+          } catch { console.error('PA_VERTEX_JSON must contain the complete service account JSON.'); process.exit(1); }
+        }
+        try { accessSync('/credentials', constants.W_OK | constants.X_OK); }
+        catch { console.error('Provider credential storage is not writable by UID 1000.'); process.exit(1); }
+        const request = globalThis.fetch;
+        const networkCodes = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ENETUNREACH', 'ETIMEDOUT',
+          'UND_ERR_CONNECT_TIMEOUT', 'CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID', 'ERR_TLS_CERT_ALTNAME_INVALID',
+          'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT']);
+        const oauthCodes = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client', 'invalid_scope', 'invalid_request']);
+        globalThis.fetch = async (...args) => {
+          let response;
+          try { response = await request(...args); }
+          catch (error) {
+            const code = error?.cause?.code;
+            console.error('Vertex OAuth connection failed:', networkCodes.has(code) ? code : error?.name === 'TimeoutError' ? 'timeout' : 'network_error');
+            throw error;
+          }
+          if (!response.ok) {
+            const body = await response.clone().json().catch(() => null);
+            console.error('Vertex OAuth rejected token request:', response.status, oauthCodes.has(body?.error) ? body.error : 'issuer_error');
+            const clockSkew = Math.round((Date.now() - Date.parse(response.headers.get('date'))) / 1000);
+            if (Math.abs(clockSkew) > 60) console.error('NAS clock differs from the OAuth server by seconds:', clockSkew);
+          }
+          return response;
+        };
+        process.argv[1] = '/assets/credential.mjs';
+        await import(process.argv[1]);
     volumes:
       - portainer_assets:/assets:ro
       - type: volume
