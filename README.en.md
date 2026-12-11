@@ -57,7 +57,7 @@ Check that CTest reports zero failures. Use the [mock provider guide](docs/local
 
 ### 2. Start LibreChat with Docker
 
-Use Linux amd64 with Docker and Compose v2. Copy [`.env.example`](deploy/librechat/.env.example) to `.env` in `deploy/librechat/` and replace every placeholder. Keep the file private. Generate a separate `openssl rand -hex 32` value for each password, JWT secret, and `CREDS_KEY`. Use `openssl rand -hex 16` for `CREDS_IV`. Put the Gateway-issued `o-only` source token in `PROMPT_AIRLOCK_TOKEN`.
+Use a Linux amd64 server with Docker Engine and Compose v2. Copy [`.env.example`](deploy/librechat/.env.example) to `.env` in `deploy/librechat/` and replace every placeholder. Keep the file private. Generate a separate `openssl rand -hex 32` value for each password, JWT secret, and `CREDS_KEY`. Use `openssl rand -hex 16` for `CREDS_IV`. Put the Gateway-issued `o-only` source token in `PROMPT_AIRLOCK_TOKEN`.
 
 Place the Gateway's `config.json`, `certs/`, and `secrets/` in `deploy/librechat/gateway-runtime/`. LibreChat uses `certs/ca.pem` from that directory. Use `ALLOW_REGISTRATION=true` to create the first account. [Configuration details in Korean](deploy/librechat/README.md#로컬-시작)
 
@@ -76,7 +76,7 @@ docker compose -p librechat-local ps
 
 ### 3. Sign in and send a test request
 
-Open `http://127.0.0.1:3080` on the Docker host and create the first account. Set `ALLOW_REGISTRATION=false` in `.env`, then restart the app.
+Open `http://127.0.0.1:3080` on the Docker host. From another computer, run `ssh -N -L 3080:127.0.0.1:3080 user@server` and open the same address. Create the first account, set `ALLOW_REGISTRATION=false` in `.env`, then restart the app.
 
 ```bash
 docker compose -p librechat-local up --no-deps --force-recreate --pull never -d api
@@ -87,8 +87,6 @@ Choose an administrator-provided model and send a synthetic prompt. Personal key
 ## Deployment
 
 ### Use an approved registry image
-
-For Portainer on Docker Standalone, use the [single stack file](deploy/librechat/compose.portainer.yaml) and the [Portainer environment template](deploy/librechat/portainer.env.example). Set `PA_DATA_ROOT` to the absolute data directory on the Docker host. [Portainer setup guide in Korean](deploy/librechat/README.md#portainer-단일-스택)
 
 In `deploy/librechat/.env`, set `PA_GATEWAY_MODEL_DIR` to the approved installation bundle's `share/models` directory. The default repository is `pjjpjj111/prompt-airlock`. Set `PA_GATEWAY_IMAGE_REPO` when using a different approved repository. Use the same runtime files as in step 2. In `deploy/librechat/`, run:
 

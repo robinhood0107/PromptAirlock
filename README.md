@@ -66,8 +66,7 @@ Prompt Airlock Gateway (C++23) ↔ 문서 추출 프로세스
 
 | 목적 | 시작할 곳 | 성공 확인 |
 |---|---|---|
-| LibreChat을 Docker로 열기 | [Docker 빠른 실행](#docker-빠른-실행) | 로그인 화면이 열리고 중앙 모델이 표시됩니다. |
-| NAS의 Portainer에서 실행 | [Portainer 단일 스택](deploy/librechat/README.md#portainer-단일-스택) | `PA_DATA_ROOT` 아래에 모델과 데이터 폴더를 두고 Compose 파일 하나로 기동합니다. |
+| Linux 서버에서 LibreChat 실행 | [Docker 빠른 실행](#docker-빠른-실행) | 로그인 화면이 열리고 중앙 모델이 표시됩니다. |
 | Windows에서 소스 빌드 | [Windows](#windows) | CTest가 끝나고 실행 파일이 생깁니다. |
 | Ubuntu 또는 WSL에서 소스 빌드 | [Ubuntu Linux 또는 WSL](#ubuntu-linux-또는-wsl) | CTest가 끝나고 실행 파일이 생깁니다. |
 | API 키 없이 실제 보호 흐름 시험 | [로컬 모의 모델 연동](docs/local-mock-smoke.md) | 합성 연락처가 답변에서는 복원되고 모의 모델 수신에는 원문이 없습니다. |
@@ -76,7 +75,7 @@ Prompt Airlock Gateway (C++23) ↔ 문서 추출 프로세스
 
 1. 실행 환경과 설정 준비
 
-   Linux amd64에 Docker와 Compose v2가 필요합니다. `.env`, Gateway 설정, 인증서와 출처 토큰을 준비합니다. 첫 계정을 만들 때만 `ALLOW_REGISTRATION=true`를 사용합니다. [설정 파일 만드는 법](deploy/librechat/README.md#로컬-시작)
+   Linux amd64 서버에 Docker Engine과 Compose v2가 필요합니다. `.env`, Gateway 설정, 인증서와 출처 토큰을 준비합니다. 첫 계정을 만들 때만 `ALLOW_REGISTRATION=true`를 사용합니다. [설정 파일 만드는 법](deploy/librechat/README.md#로컬-시작)
 2. 빌드하고 실행
 
    [Ubuntu 빌드](#ubuntu-linux-또는-wsl)가 끝나면 저장소 루트에서 아래 명령을 실행합니다. 승인된 이미지가 이미 있다면 [레지스트리에서 받아 실행하는 방법](deploy/librechat/README.md#고정-이미지로-실행)으로 넘어갑니다.
@@ -94,7 +93,7 @@ Prompt Airlock Gateway (C++23) ↔ 문서 추출 프로세스
 
 3. 첫 계정 만들기
 
-   같은 호스트에서 `http://127.0.0.1:3080`을 열면 가입 화면을 볼 수 있습니다. 계정을 만든 다음 `.env`의 `ALLOW_REGISTRATION`을 `false`로 바꾸고 아래 명령으로 앱을 다시 시작합니다. 로그인한 뒤 중앙 모델에 합성 질문을 보냅니다.
+   서버에서 `http://127.0.0.1:3080`을 엽니다. 다른 PC에서는 `ssh -N -L 3080:127.0.0.1:3080 사용자@서버주소`를 실행한 뒤 같은 주소를 엽니다. 계정을 만든 다음 `.env`의 `ALLOW_REGISTRATION`을 `false`로 바꾸고 아래 명령으로 앱을 다시 시작합니다. 로그인한 뒤 중앙 모델에 합성 질문을 보냅니다.
 
    ```bash
    docker compose -p librechat-local up --no-deps --force-recreate --pull never -d api

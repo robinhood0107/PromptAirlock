@@ -1,74 +1,14 @@
-# LibreChat 로컬 배포
+# Linux 서버에서 LibreChat 배포
 
 이 선택 경로는 고정 digest의 공식 LibreChat v0.8.9 prerelease 이미지, MongoDB 8.0.40 이미지와 Gateway 런타임 이미지를 사용합니다. Compose는 `gateway`, `api`, `mongodb`를 시작하며 Meilisearch, RAG API와 검색·공유 서비스는 실행하지 않습니다. Gateway 이미지를 만들기 전에 현재 OS의 검증된 빌드 결과를 `deploy/gateway/dist/`로 패키징합니다.
 
 기본 Compose는 공식 LibreChat과 MongoDB 이미지의 인덱스 digest를 고정합니다. LibreChat 설정 스키마는 이미지의 `CONFIG_VERSION`과 같은 `1.3.19`입니다. 운영자가 공식 레지스트리에서 두 이미지를 직접 받습니다. [이미지 참조](compose.yaml)
 
-## Portainer 단일 스택
-
-Linux amd64의 Docker Standalone 환경에서 [compose.portainer.yaml](compose.portainer.yaml) 하나를 사용합니다. Compose 2.23.1 이상의 인라인 설정 기능이 필요합니다. MongoDB 초기화, LibreChat 설정, Gateway JSON은 파일 안에 들어 있습니다. [Portainer 스택 추가 안내](https://docs.portainer.io/user/docker/stacks/add)
-
-### 1. NAS 볼륨 준비
-
-`PA_DATA_ROOT`를 NAS의 Docker 호스트 절대 경로로 지정합니다. 아래 폴더를 만들고 `provider.bin`을 준비합니다. 초기화 컨테이너가 Gateway 설정, 루프백 TLS 인증서와 공개 CA 묶음을 첫 실행에 채웁니다.
-
-```sh
-root=/srv/prompt-airlock
-mkdir -p "$root/models" "$root/app-trust" "$root/gateway-input/secrets" \
-  "$root/gateway-runtime" "$root/gateway-audit" "$root/mongo" "$root/uploads"
-```
-
-```text
-PA_DATA_ROOT/
-  models/
-  app-trust/
-  gateway-input/secrets/
-    provider.bin
-  gateway-runtime/
-  gateway-audit/
-  mongo/
-  uploads/
-```
-
-- 승인된 모델을 원본 배포처에서 받으려면 `PA_FETCH_MODELS=true`를 지정합니다. 초기화 컨테이너가 고정 커밋에서 모델, 토크나이저, 설정을 받아 SHA-256을 확인한 뒤 `models/ner/`에 저장합니다. 오프라인 또는 기존 묶음을 사용하는 환경은 승인된 설치 묶음의 `share/models/` 내용을 `models/`에 넣습니다. 배포 Gateway 이미지에는 모델 파일이 포함되지 않습니다.
-- `provider.bin`은 외부 제공자 API 키 또는 액세스 토큰을 `prompt-airlock protect-credential`로 저장한 파일입니다. [제공자 자격 관리](../../docs/provider-credential-operations.md)
-- Vertex 서비스 계정 JSON은 별도 토큰 발급 환경에 둡니다. 이 스택에는 발급된 액세스 토큰을 `provider.bin`으로 넣고 유효기간에 맞춰 갱신합니다. [토큰 갱신 절차](../../docs/provider-credential-operations.md)
-- 지정한 인증서를 쓰는 환경은 `gateway-input/certs/`에 `server.pem`, `server.key`, `ca.pem`을 함께 둡니다. SAN에는 `IP:127.0.0.1`이 필요합니다. 사설 CA로 서명된 외부 제공자에는 같은 폴더에 `provider-ca.pem`을 둡니다. 초기화 과정은 기존 인증서 세트를 보존하고 LibreChat에 공개 CA만 전달합니다.
-- 새 스택의 `app-trust/`, `gateway-runtime/`, `gateway-audit/`, `mongo/`, `uploads/`는 빈 폴더로 준비합니다. UID 1000이 `gateway-input/`, `app-trust/`, `gateway-runtime/`, `gateway-audit/`, `uploads/`에 쓸 수 있어야 합니다. 자동 다운로드를 쓰면 `models/`도 UID 1000이 쓸 수 있게 준비합니다. MongoDB 데이터 폴더는 공식 이미지가 초기화합니다. 게이트웨이 키와 자격 파일의 권한은 `0600`으로 제한합니다.
-
-### 2. 환경변수와 스택 등록
-
-Portainer에서 Docker 호스트를 선택하고 Stacks → Add stack → Web editor를 엽니다. [단일 Compose](compose.portainer.yaml)의 전체 내용을 붙여넣습니다. Environment variables에는 [변수 예제](portainer.env.example)를 채워 등록합니다.
-
-| 변수 | 입력값 |
-|---|---|
-| `PA_DATA_ROOT` | 1단계에서 만든 NAS 호스트 디렉터리의 절대 경로 |
-| `PA_WEB_PORT` | NAS에서 LibreChat이 듣는 포트. 기본값은 `3080`. 예를 들어 `38080`을 넣으면 프록시의 대상은 `http://127.0.0.1:38080`입니다. |
-| `PA_WEB_URL` | HTTPS 프록시를 쓰면 브라우저에서 접속할 주소를 넣습니다. 예를 들어 `https://chat.example.com`입니다. 비워 두면 `http://127.0.0.1:<PA_WEB_PORT>`를 사용합니다. |
-| `PA_LIBRECHAT_REPO` | [기본 Compose](compose.yaml)의 `api.image` 값에서 버전과 digest 앞의 저장소 부분. 단일 스택이 v0.8.9와 digest를 붙입니다. |
-| `PA_FETCH_MODELS` | 승인된 원본 모델을 자동으로 받으려면 `true` |
-| `PA_PROVIDER_URL`, `PA_PROVIDER_MODEL` | 승인된 제공자의 HTTPS API 주소 전체와 해당 모델 ID |
-| `PA_PROVIDER_PROTOCOL`, `PA_PROVIDER_CREDENTIAL_MODE` | Chat Completions 호환 연결은 `chat_completions`, `bearer`. Generate Content 연결은 `generate_content`와 키 방식에 맞는 `bearer` 또는 `api_key_header` |
-| `PROMPT_AIRLOCK_TOKEN`, `PA_ORIGIN_TOKEN_SHA256` | `docker run --rm --network none pjjpjj111/prompt-airlock:latest issue-token librechat`에서 같은 실행으로 받은 토큰 원문과 SHA-256 |
-| `CREDS_IV` | `openssl rand -hex 16`으로 만든 32자리 값 |
-| `CREDS_KEY`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `MONGO_ROOT_PASSWORD`, `MONGO_APP_PASSWORD` | 각각 별도로 `openssl rand -hex 32`를 실행해 만든 64자리 값 |
-| `ALLOW_REGISTRATION` | 새 DB에서 첫 계정을 만드는 동안만 `true`. 계정 생성 후 `false` |
-
-Deploy the stack을 실행하고 Gateway와 MongoDB 상태를 확인합니다.
-
-### 3. 로그인과 운영
-
-`PA_WEB_PORT=38080`을 예로 들면 NAS에서 `http://127.0.0.1:38080`을 엽니다. 다른 PC에서 SSH 터널을 쓰려면 `ssh -N -L 38080:127.0.0.1:38080 사용자@NAS주소`를 실행하고 같은 주소를 브라우저에서 엽니다. NAS의 HTTPS 프록시를 쓰려면 `PA_WEB_URL`에 도메인 주소를 넣고 프록시의 연결 대상을 `http://127.0.0.1:38080`으로 지정합니다. 기존 스택의 포트를 바꿀 때는 Portainer에서 환경변수를 수정한 뒤 `Update the stack`을 실행합니다. LibreChat은 루프백에 바인딩됩니다.
-
-새 DB에서 첫 계정의 이메일과 비밀번호를 가입 화면에서 정합니다. 그 계정이 관리자입니다. Portainer에서 `ALLOW_REGISTRATION=false`로 바꾸고 Update the stack을 실행합니다. 이후 일반 계정은 LibreChat 컨테이너 콘솔에서 `npm run create-user -- presenter@example.test "Presenter" presenter`로 추가할 수 있습니다. 기존 암호는 `npm run reset-password`로 재설정합니다.
-
-초기 기동 뒤 제공자 비밀값만 바꿀 때는 실행 중인 Gateway의 `/var/lib/prompt-airlock/secrets/provider.bin`을 [자격 교체 절차](../../docs/provider-credential-operations.md)에 따라 갱신합니다. 호스트 입력 폴더는 최초 런타임 초기화에 쓰입니다. MongoDB 암호를 초기화 이후 변경할 때는 DB 내부 자격과 Portainer 변수를 함께 갱신합니다.
-
 ## 로컬 시작
 
 1. 실행 환경
 
-   Linux amd64에서 Docker Engine과 Compose v2를 사용합니다. Docker Desktop이라면 Linux 엔진과 host network가 필요합니다. 소스로 빌드한 Gateway는 `deploy/gateway/dist/`에 패키징합니다. [Ubuntu·WSL 빌드](../../README.md#ubuntu-linux-또는-wsl), [설치 묶음](../native/README.md)
+   Linux amd64 서버에서 Docker Engine과 Compose v2를 사용합니다. 소스로 빌드한 Gateway는 `deploy/gateway/dist/`에 패키징합니다. [Ubuntu·WSL 빌드](../../README.md#ubuntu-linux-또는-wsl), [설치 묶음](../native/README.md)
 2. 설정 파일
 
    아래 두 위치를 채웁니다. `ALLOW_REGISTRATION=true`는 첫 계정을 만들 때만 사용합니다.
@@ -78,7 +18,7 @@ Deploy the stack을 실행하고 Gateway와 MongoDB 상태를 확인합니다.
    | `deploy/librechat/.env` | `.env.example`을 복사합니다. `CREDS_IV`는 `openssl rand -hex 16`으로 만듭니다. 나머지 암호, `CREDS_KEY`, JWT 비밀은 각각 `openssl rand -hex 32`를 실행해 서로 다른 값을 넣습니다. `PROMPT_AIRLOCK_TOKEN`에는 Gateway에서 발급한 `o-only` 출처 토큰을 넣습니다. |
    | `deploy/librechat/gateway-runtime/` | `config.json`, `certs/`, `secrets/`를 둡니다. LibreChat은 `certs/ca.pem`으로 Gateway를 검증합니다. 다른 폴더를 쓸 때는 `PA_GATEWAY_RUNTIME_DIR`을 설정합니다. [YAML 예제](#yaml로-게이트웨이-설정-관리) |
 
-   Linux에서는 `chmod 600 .env`를 적용합니다. Windows에서는 파일 ACL을 본인과 SYSTEM으로 제한합니다. Gateway는 처음 시작할 때만 입력을 빈 런타임 볼륨으로 복사합니다.
+   `chmod 600 .env`를 적용합니다. Gateway는 처음 시작할 때만 입력을 빈 런타임 볼륨으로 복사합니다.
 3. 컨테이너 기동
 
    `deploy/librechat/`에서 아래 명령을 실행합니다. `http://127.0.0.1:3080`에서 계정을 만든 뒤 `ALLOW_REGISTRATION=false`로 되돌리고 API를 다시 시작합니다.
@@ -213,15 +153,13 @@ Gateway 공개 후보는 `docker build --target model-mount -f deploy/gateway/Do
 
 ## 배포 전 접근 통제
 
-전용 Linux amd64 호스트 또는 VM에서 시작합니다. NAS는 동일한 host network와 권한 설정을 지원하고 기존 서비스와 포트가 겹치지 않을 때 사용합니다. 호스트 방화벽은 인바운드 기본 차단으로 운영하고, 세 서비스가 모두 루프백에만 바인딩됐는지 기동 뒤 확인합니다.
+전용 Linux amd64 서버 또는 VM에서 시작합니다. 호스트 방화벽은 인바운드 기본 차단으로 운영하고, 세 서비스가 모두 루프백에만 바인딩됐는지 기동 뒤 확인합니다.
 
 YAML 렌더러는 host network의 Gateway에 `127.0.0.1` 이외 주소를 지정하면 설정 파일을 쓰기 전에 거절합니다. 수동 `config.json`을 사용한다면 기동 전에 같은 주소인지 운영자가 확인합니다.
 
 ```bash
 ss -ltn '( sport = :3080 or sport = :18743 or sport = :27017 )'
 ```
-
-Portainer에서 `PA_WEB_PORT`를 바꿨다면 위 명령의 `3080`을 설정한 포트로 바꿉니다.
 
 관리자는 승인한 VPN이나 SSH 터널로 로컬 앱에 접근합니다. 원격 브라우저 접속이 필요하면 승인된 사설 접근망의 인증 프록시에서 HTTPS로 앱만 연결합니다. Gateway, MongoDB, 승인 API와 감사 조회는 루프백에 두고, 외부망에서 접근이 거절되는지 호스트 밖에서 확인합니다. Compose의 host network 서비스에는 별도 포트 매핑이 없으므로 주소 바인딩과 호스트 방화벽을 함께 적용합니다. [Docker 방화벽 안내](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
 
@@ -234,3 +172,5 @@ Portainer에서 `PA_WEB_PORT`를 바꿨다면 위 명령의 `3080`을 설정한 
 | 백업과 복구 | 런타임 자격, 감사, 채팅, 첨부를 암호화된 백업에 보관합니다. 새 볼륨에서 복구한 뒤 이전 버전 복귀도 확인합니다. |
 
 호스트 방화벽, 외부망 접근 차단, 저장 암호화와 복구는 배포 대상의 실측을 기준으로 인수합니다.
+
+[NAS에서 Portainer로 설치](portainer-nas.md)
