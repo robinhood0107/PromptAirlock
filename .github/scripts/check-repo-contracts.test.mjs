@@ -6,9 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { checkVersions, inspectLinks } from './check-repo-contracts.mjs';
 
-const portainerEntry = readFileSync(new URL('../../deploy/librechat/compose.portainer.yaml', import.meta.url), 'utf8');
-const portainerBootstrap = readFileSync(new URL('../../deploy/librechat/compose.portainer.bootstrap.yaml', import.meta.url), 'utf8');
-const portainerStack = portainerEntry + '\n' + portainerBootstrap;
+const portainerStack = readFileSync(new URL('../../deploy/librechat/compose.portainer.yaml', import.meta.url), 'utf8');
 
 test('깨진 경로와 앵커를 잡고 정상 경로와 앵커를 허용한다', () => {
   const files = new Map([
@@ -36,7 +34,7 @@ test('CMake·vcpkg·Cargo 표기와 잠금 파일 버전을 대조한다', () =>
 
 test('Portainer 스택은 NAS 경로를 생략하면 선언된 Docker 볼륨을 연결한다', () => {
   const stack = portainerStack;
-  assert.match(portainerEntry, /^include: \[compose\.portainer\.bootstrap\.yaml\]$/m);
+  assert.doesNotMatch(stack, /^include:/m);
   assert.doesNotMatch(stack, /^\s*(?:-\s+)?<<:/m);
   const volumeBlocks = stack.matchAll(/^    volumes:\r?\n((?:^ {6,}[^\r\n]+\r?\n)+)/gm);
   const entries = [...volumeBlocks].flatMap(([, block]) => [...block.matchAll(/^      - (.+)$/gm)]);
@@ -57,7 +55,7 @@ test('Portainer 스택은 NAS 경로를 생략하면 선언된 Docker 볼륨을 
 });
 
 test('Portainer 모델 가져오기는 빌드와 동일한 커밋과 해시를 사용한다', () => {
-  const stack = portainerBootstrap;
+  const stack = portainerStack;
   const cmake = readFileSync(new URL('../../cmake/NerModel.cmake', import.meta.url), 'utf8');
   const commit = cmake.match(/set\(PA_NER_COMMIT ([a-f0-9]{40})\)/)?.[1];
   const files = [...cmake.matchAll(/^\s*"([^|]+)\|[^|]+\|([a-f0-9]{64})"/gm)];
@@ -69,13 +67,15 @@ test('Portainer 모델 가져오기는 빌드와 동일한 커밋과 해시를 �
 
 test('Portainer 앱 주소와 포트의 기본값이 일치하고 수신 주소는 루프백이다', () => {
   const env = readFileSync(new URL('../../deploy/librechat/portainer.env.example', import.meta.url), 'utf8');
-  const app = portainerEntry.split(/^  mongodb:/m)[0];
+  const app = portainerStack.split(/^  mongodb:/m)[0];
   const webPort = '${PA_WEB_PORT:-3080}';
   const webUrl = '${PA_WEB_URL:-http://127.0.0.1:' + webPort + '}';
   assert.ok(app.includes(`PORT: "${webPort}"`));
   assert.ok(app.includes(`DOMAIN_CLIENT: "${webUrl}"`));
   assert.ok(app.includes(`DOMAIN_SERVER: "${webUrl}"`));
   assert.match(app, /^      HOST: 127\.0\.0\.1$/m);
+  assert.match(app, /^      gateway-config: \{condition: service_completed_successfully\}$/m);
+  assert.doesNotMatch(app, /^      gateway:/m);
   assert.match(env, /^PA_WEB_PORT=3080$/m);
 });
 
@@ -86,7 +86,7 @@ test('Portainer 스택은 세 가지 이미지 태그를 직접 사용한다', (
 });
 
 test('Portainer 자격 발급, 만료와 입력 오류를 합성 자격으로 확인한다', async () => {
-  const script = portainerBootstrap.match(/^  gateway-credential:\r?\n[\s\S]*?^    command:\r?\n      - \|\r?\n([\s\S]*?)^        main\(\)\.catch/m)[1]
+  const script = portainerStack.match(/^  gateway-credential:\r?\n[\s\S]*?^    command:\r?\n      - \|\r?\n([\s\S]*?)^        main\(\)\.catch/m)[1]
     .replace(/^ {8}/gm, '').replaceAll('$$', '$');
   const { credentialInput, issue, replaceCredential } = await import('data:text/javascript;base64,' + Buffer.from(script).toString('base64'));
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
