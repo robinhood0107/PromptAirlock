@@ -85,6 +85,8 @@ services:
         restart: true
       gateway-models:
         condition: service_completed_successfully
+      gateway-credential:
+        condition: service_healthy
     environment:
       PA_GATEWAY_MANAGED_CONFIG: "1"
     volumes:
@@ -94,6 +96,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: volume
+        source: provider_credential
+        target: /run/provider-credential
+        read_only: true
+        volume:
+          nocopy: true
       - type: bind
         source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/models
         target: /opt/prompt-airlock/share/models
@@ -128,7 +136,7 @@ services:
     command:
       - |
         umask 077
-        mkdir -p /seed/certs
+        mkdir -p /seed/certs /seed/secrets
         if [ -f /existing/.runtime-seeded ]; then
           app_ca=/existing/certs/ca.pem
         else
@@ -147,7 +155,6 @@ services:
           fi
           test -s /seed/certs/server.pem
           test -s /seed/certs/server.key
-          test -s /seed/secrets/provider.bin
           app_ca=/seed/certs/ca.pem
         fi
         test -s "$$app_ca"
@@ -180,6 +187,147 @@ services:
         target: /app-trust
         bind:
           create_host_path: false
+
+  gateway-credential:
+    image: ${PA_LIBRECHAT_REPO:?set the LibreChat repository from compose.yaml}:v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
+    restart: unless-stopped
+    depends_on:
+      gateway-config:
+        condition: service_completed_successfully
+    environment:
+      PA_PROVIDER_API_KEY: "${PA_PROVIDER_API_KEY:-}"
+      PA_VERTEX_JSON: "${PA_VERTEX_JSON:-}"
+      PA_VERTEX_CLIENT_EMAIL: "${PA_VERTEX_CLIENT_EMAIL:-}"
+      PA_VERTEX_PRIVATE_KEY: "${PA_VERTEX_PRIVATE_KEY:-}"
+      PA_PROVIDER_CREDENTIAL_MODE: "${PA_PROVIDER_CREDENTIAL_MODE:-bearer}"
+    entrypoint: ["node", "--input-type=module", "--eval"]
+    command:
+      - |
+        import { createPrivateKey, randomUUID, sign } from 'node:crypto';
+        import { renameSync, rmSync, writeFileSync } from 'node:fs';
+        import { setTimeout as delay } from 'node:timers/promises';
+
+        const endpoint = 'https://oauth2.googleapis.com/token';
+        const stateFile = '/tmp/prompt-airlock-credential-ready';
+        const credentialFile = '/credentials/provider.bin';
+
+        function headerValue(value) {
+          if (typeof value !== 'string' || value.length === 0 || value.length > 4096 || /[^!-~]/.test(value)) {
+            throw new Error('invalid credential');
+          }
+          return value;
+        }
+
+        export function credentialInput(env) {
+          const { PA_PROVIDER_API_KEY: apiKey, PA_VERTEX_JSON: vertex,
+            PA_VERTEX_CLIENT_EMAIL: email, PA_VERTEX_PRIVATE_KEY: privateKey } = env;
+          if ([apiKey, vertex, email || privateKey].filter(Boolean).length !== 1) {
+            throw new Error('set exactly one credential input');
+          }
+          if (apiKey) return { apiKey: headerValue(apiKey) };
+          if (env.PA_PROVIDER_CREDENTIAL_MODE !== 'bearer') throw new Error('vertex requires bearer mode');
+          const account = vertex ? JSON.parse(vertex) : {
+            type: 'service_account', token_uri: endpoint, client_email: email,
+            private_key: privateKey?.replaceAll('\\n', '\n'),
+          };
+          if (account?.type !== 'service_account' || account.token_uri !== endpoint ||
+              typeof account.client_email !== 'string' || /\s/.test(account.client_email) ||
+              !/^[^@]+@[^@]+$$/.test(account.client_email)) {
+            throw new Error('invalid service account');
+          }
+          const key = createPrivateKey(account.private_key);
+          if (key.asymmetricKeyType !== 'rsa' || key.asymmetricKeyDetails.modulusLength < 2048) {
+            throw new Error('invalid signing key');
+          }
+          return { account: { email: account.client_email, key } };
+        }
+
+        export async function issue({ email, key }, request = fetch, now = Date.now) {
+          const started = now();
+          const iat = Math.floor(started / 1000);
+          const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+          const claims = { iss: email, scope: 'https://www.googleapis.com/auth/cloud-platform', aud: endpoint, iat, exp: iat + 300 };
+          const jwt = encode({ alg: 'RS256', typ: 'JWT' }) + '.' + encode(claims);
+          const assertion = jwt + '.' + sign('RSA-SHA256', Buffer.from(jwt), key).toString('base64url');
+          const response = await request(endpoint, { method: 'POST', redirect: 'error',
+            body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }),
+            signal: AbortSignal.timeout(10_000) });
+          if (!response.ok) throw new Error('issuer rejected request');
+          const { access_token, expires_in, token_type } = await response.json();
+          if (typeof token_type !== 'string' || token_type.toLowerCase() !== 'bearer' ||
+              !Number.isSafeInteger(expires_in) || expires_in <= 0 || expires_in > 3600) {
+            throw new Error('invalid issuer response');
+          }
+          const lifetime = expires_in * 1000;
+          return { token: headerValue(access_token), expires: started + lifetime,
+            refresh: started + lifetime - Math.min(300_000, lifetime / 4) };
+        }
+
+        export function replaceCredential(path, token) {
+          const temporary = path + '.' + randomUUID();
+          try {
+            writeFileSync(temporary, headerValue(token), { mode: 0o600, flag: 'wx' });
+            renameSync(temporary, path);
+          } finally {
+            rmSync(temporary, { force: true });
+          }
+        }
+
+        async function main() {
+          rmSync(stateFile, { force: true });
+          const { apiKey, account } = credentialInput(process.env);
+          if (apiKey) {
+            replaceCredential(credentialFile, apiKey);
+            writeFileSync(stateFile, 'static', { mode: 0o600 });
+            await new Promise(() => setInterval(() => {}, 3_600_000));
+            return;
+          }
+          while (true) {
+            try {
+              const { token, expires, refresh } = await issue(account);
+              if (expires <= Date.now()) throw new Error('expired credential');
+              replaceCredential(credentialFile, token);
+              writeFileSync(stateFile, String(expires), { mode: 0o600 });
+              await delay(Math.max(0, refresh - Date.now()));
+            } catch {
+              console.error('Provider token refresh failed. Retrying.');
+              await delay(15_000);
+            }
+          }
+        }
+
+        main().catch(() => {
+          console.error('Provider credential setup failed.');
+          process.exitCode = 1;
+        });
+    volumes:
+      - type: volume
+        source: provider_credential
+        target: /credentials
+        volume:
+          nocopy: true
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - --input-type=module
+        - --eval
+        - |
+          import { readFileSync } from 'node:fs';
+          try {
+            const expires = readFileSync('/tmp/prompt-airlock-credential-ready', 'utf8');
+            process.exitCode = expires === 'static' || Number(expires) > Date.now() ? 0 : 1;
+          } catch { process.exitCode = 1; }
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 35s
 
   # 원본 배포처에서 받을 때도 빌드와 동일한 고정 커밋과 해시를 검사합니다.
   gateway-models:
@@ -224,6 +372,14 @@ services:
         target: /models
         bind:
           create_host_path: false
+
+volumes:
+  provider_credential:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=1000,gid=1000,mode=0700,size=1m,noexec,nosuid,nodev
 
 configs:
   librechat_config:
@@ -296,7 +452,7 @@ configs:
           "url": "${PA_PROVIDER_URL:?set PA_PROVIDER_URL}",
           "protocol": "${PA_PROVIDER_PROTOCOL:-chat_completions}",
           "credential_mode": "${PA_PROVIDER_CREDENTIAL_MODE:-bearer}",
-          "credential_file": "secrets/provider.bin",
+          "credential_file": "/run/provider-credential/provider.bin",
           "trust_file": "certs/provider-ca.pem",
           "model": "${PA_PROVIDER_MODEL:?set PA_PROVIDER_MODEL}",
           "rate_limit_retries": 5

@@ -2,23 +2,21 @@
 
 Linux amd64 NAS의 Portainer에서 Docker Standalone 환경을 사용합니다. Compose 2.23.1 이상이 필요합니다. [일반 Linux 서버 설치](README.md)
 
-## 1. NAS에 폴더와 자격 파일을 둡니다
+## 1. NAS에 빈 폴더를 만듭니다
 
 아래는 `/volume1/docker/prompt-airlock`을 데이터 경로로 사용하는 예입니다. 실제 NAS 경로에 맞춰 `root`와 `PA_DATA_ROOT`를 같은 값으로 지정합니다. 새 설치에서 NAS 터미널로 실행합니다.
 
 ```sh
 root=/volume1/docker/prompt-airlock
-sudo mkdir -p "$root/gateway-input/secrets" "$root/models" "$root/app-trust" \
+sudo mkdir -p "$root/gateway-input" "$root/models" "$root/app-trust" \
   "$root/gateway-runtime" "$root/gateway-audit" "$root/mongo" "$root/uploads"
-sudo chown 1000:1000 "$root/gateway-input" "$root/gateway-input/secrets" \
+sudo chown 1000:1000 "$root/gateway-input" \
   "$root/models" "$root/app-trust" "$root/gateway-runtime" "$root/gateway-audit" "$root/uploads"
-sudo chmod 700 "$root/gateway-input/secrets"
 ```
 
 ```text
 PA_DATA_ROOT/
-├── gateway-input/secrets/
-│   └── provider.bin
+├── gateway-input/
 ├── models/
 ├── app-trust/
 ├── gateway-runtime/
@@ -27,14 +25,14 @@ PA_DATA_ROOT/
 └── uploads/
 ```
 
-- 공개 CA를 사용하는 제공자는 `gateway-input/secrets/provider.bin`만 준비합니다. `prompt-airlock protect-credential`에 API 키나 발급된 액세스 토큰을 표준 입력으로 전달해 이 파일을 만들고, 권한은 `0600`으로 둡니다. 서비스 계정 JSON은 별도 토큰 발급 환경에 둡니다. [자격 파일 준비와 토큰 갱신](../../docs/provider-credential-operations.md)
+- 공개 CA를 사용하는 제공자는 폴더를 비워 둡니다. 2단계 환경변수를 넣으면 전용 컨테이너가 자격 전용 메모리 볼륨에 `provider.bin`을 권한 `0600`으로 만듭니다. Docker 호스트의 `local` 볼륨 드라이버가 `tmpfs`를 지원해야 합니다.
 - `PA_FETCH_MODELS=true`이면 시작할 때 고정 커밋에서 모델, 토크나이저, 설정을 받아 SHA-256을 확인하고 `models/ner/`에 저장합니다. 오프라인이면 검증된 설치 묶음의 `share/models/` 내용을 `models/`에 넣고 `PA_FETCH_MODELS=false`로 둡니다.
 - 첫 실행에 Gateway 설정, 내부 TLS 인증서와 공개 CA를 생성합니다. 사설 CA를 쓰는 외부 제공자는 `gateway-input/certs/provider-ca.pem`을 추가합니다. 자체 Gateway 인증서를 쓰는 경우 같은 폴더에 `server.pem`, `server.key`, `ca.pem`을 두고 SAN에 `IP:127.0.0.1`을 포함합니다.
 
 ## 2. Portainer에 스택을 등록합니다
 
 1. `Stacks → Add stack → Web editor`에서 [단일 Compose 파일](compose.portainer.yaml) 전체를 붙여넣습니다.
-2. `Environment variables`에 [변수 예제](portainer.env.example)를 채웁니다. 이미 운영 중인 스택의 비밀값은 기존 값을 사용합니다.
+2. `Environment variables`에 [변수 예제](portainer.env.example)를 채웁니다. 운영 중인 스택은 기존 앱 토큰과 DB 비밀번호를 재사용합니다.
 
    ```dotenv
    PA_DATA_ROOT=/volume1/docker/prompt-airlock
@@ -54,7 +52,19 @@ PA_DATA_ROOT/
    | `CREDS_KEY`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `MONGO_ROOT_PASSWORD`, `MONGO_APP_PASSWORD` | 각각 `openssl rand -hex 32`를 따로 실행해 만듭니다. |
    | `ALLOW_REGISTRATION` | 새 DB에서 첫 계정을 만드는 동안 `true`로 둡니다. |
 
-3. `Deploy the stack`을 누릅니다. `gateway-config`와 `gateway-models`는 `Exited (0)`, Gateway와 MongoDB는 `healthy`, LibreChat `api`는 `running`이면 정상입니다. 기존 스택에서 값을 바꿀 때는 `Update the stack`을 사용합니다. [Portainer 스택 등록](https://docs.portainer.io/user/docker/stacks/add)
+3. 제공자 자격 입력 방식 한 가지만 선택합니다. 나머지 입력값은 비워 둡니다.
+
+   | 방식 | 넣을 환경변수 |
+   |---|---|
+   | 고정 API 키 | `PA_PROVIDER_API_KEY`에 키 원문을 넣습니다. 제공자에 맞는 `PA_PROVIDER_CREDENTIAL_MODE`를 지정합니다. |
+   | Vertex JSON 전체 | `PA_VERTEX_JSON`에 서비스 계정 JSON을 한 줄로 넣습니다. JSON 문자열 안의 `\n`은 그대로 둡니다. `PA_PROVIDER_CREDENTIAL_MODE=bearer`를 사용합니다. |
+   | Vertex 항목별 | JSON에서 `client_email`을 `PA_VERTEX_CLIENT_EMAIL`에, `private_key`를 `PA_VERTEX_PRIVATE_KEY`에 넣습니다. 키 안의 줄바꿈은 `\n`으로 입력해도 됩니다. `PA_PROVIDER_CREDENTIAL_MODE=bearer`를 사용합니다. |
+
+   Vertex의 프로젝트, 리전, 모델은 호출 주소인 `PA_PROVIDER_URL`에 지정합니다. `generateContent` API는 `PA_PROVIDER_PROTOCOL=generate_content`를 사용합니다. 재발급 주소는 전용 컨테이너가 고정값을 사용하며, 응답의 유효기간을 보고 만료 전에 `provider.bin`을 교체합니다. Gateway는 다음 요청부터 새 값을 읽습니다. [서비스 계정 토큰 발급](https://developers.google.com/identity/protocols/oauth2/service-account)
+
+   Portainer와 Docker 호스트 관리자는 입력한 자격을 열람할 수 있습니다. 스택 환경변수와 백업 접근을 관리자로 제한합니다. 설정 확인은 값이 출력되는 `docker compose config` 대신 `docker compose config --quiet`를 사용합니다.
+
+4. `Deploy the stack`을 누릅니다. `gateway-config`와 `gateway-models`는 `Exited (0)`, `gateway-credential`, Gateway와 MongoDB는 `healthy`, LibreChat `api`는 `running`이면 정상입니다. 제공자 모델이나 자격을 바꿀 때는 환경변수를 수정하고 `Update the stack`을 실행합니다. [Portainer 스택 등록](https://docs.portainer.io/user/docker/stacks/add)
 
 ## 3. 접속하고 첫 계정을 만듭니다
 
@@ -65,4 +75,4 @@ PA_DATA_ROOT/
 
 LibreChat, Gateway와 MongoDB는 NAS의 루프백에 바인딩됩니다. 새 DB에서는 가입 화면에서 정한 첫 이메일과 암호가 관리자 계정이 됩니다. 가입한 뒤 `ALLOW_REGISTRATION=false`로 바꾸고 스택을 갱신합니다. 이후 계정은 LibreChat 컨테이너에서 `npm run create-user`로 추가하고 `npm run reset-password`로 암호를 재설정합니다.
 
-첫 실행이 끝나면 실행 중인 Gateway는 NAS의 `gateway-runtime/secrets/provider.bin`을 읽습니다. 토큰 갱신은 이 파일에 적용합니다. MongoDB 비밀번호를 바꿀 때는 DB 내부 자격과 Portainer 환경변수를 함께 갱신합니다. [운영 자격 교체](../../docs/provider-credential-operations.md)
+Vertex 토큰 발급이 실패하면 전용 컨테이너가 기존 파일을 보존하고 다시 시도합니다. 상태가 `unhealthy`로 바뀌면 서비스 계정의 권한과 NAS의 외부 연결, 시간을 확인합니다. MongoDB 비밀번호를 바꿀 때는 DB 내부 자격과 Portainer 환경변수를 함께 갱신합니다.
