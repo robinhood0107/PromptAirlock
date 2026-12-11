@@ -26,4 +26,8 @@ test -s "$app_ca"
 test -e /seed/certs/provider-ca.pem ||
   install -m 0644 /etc/ssl/certs/ca-certificates.crt /seed/certs/provider-ca.pem
 install -m 0644 "$app_ca" /app-trust/ca.pem
-exec mongosh --nodb --norc --quiet --file /assets/settings.js
+if [ "$#" -gt 0 ]; then
+  "$@"
+else
+  mongosh --nodb --norc --quiet --file /assets/settings.js
+fi

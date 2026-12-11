@@ -18,14 +18,14 @@ services:
       - "${PA_DATA_ROOT:-librechat_uploads}${PA_DATA_ROOT:+/uploads}:/app/uploads"
 
   mongodb:
-    image: mongo:8.0.40
+    image: ${PA_MONGO_IMAGE:-mongo:8.0.40}
     restart: unless-stopped
     network_mode: host
     entrypoint: [/bin/sh, /assets/mongo.sh]
     depends_on:
       gateway-config: {condition: service_completed_successfully}
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--norc", "--host", "127.0.0.1", "--port", "27017", "--eval", "quit(db.adminCommand({ping: 1}).ok ? 0 : 1)"]
+      test: [CMD, /bin/sh, /assets/mongo-health.sh]
       interval: 15s
       timeout: ${PA_MONGO_HEALTH_TIMEOUT:-30s}
       retries: 6
@@ -91,9 +91,8 @@ services:
       - gateway_models:/owned/models
       - librechat_uploads:/owned/uploads
 
-  # 설정과 로컬 TLS 자료를 먼저 준비한 뒤, Gateway를 읽기 전용으로 실행합니다.
-  gateway-config:
-    image: mongo:8.0.40
+  gateway-tls:
+    image: ${PA_MONGO_IMAGE:-mongo:8.0.40}
     user: "1000:1000"
     network_mode: none
     cap_drop: [ALL]
@@ -101,8 +100,23 @@ services:
     depends_on:
       gateway-volumes: {condition: service_completed_successfully}
     entrypoint: [/bin/sh, /assets/tls.sh]
+    command: [/bin/true]
+    volumes:
+      - portainer_assets:/assets:ro
+      - "${PA_DATA_ROOT:-gateway_input}${PA_DATA_ROOT:+/gateway-input}:/seed"
+      - "${PA_DATA_ROOT:-gateway_runtime}${PA_DATA_ROOT:+/gateway-runtime}:/existing:ro"
+      - "${PA_DATA_ROOT:-app_trust}${PA_DATA_ROOT:+/app-trust}:/app-trust"
+
+  gateway-config:
+    image: librechat/librechat:v0.8.9
+    user: "1000:1000"
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      gateway-tls: {condition: service_completed_successfully}
+    entrypoint: [node, /assets/settings.js]
     environment:
-      HOME: /tmp
       PA_PROVIDER_URL: ${PA_PROVIDER_URL:?set PA_PROVIDER_URL}
       PA_PROVIDER_MODEL: ${PA_PROVIDER_MODEL:?set PA_PROVIDER_MODEL}
       PA_PROVIDER_PROTOCOL: ${PA_PROVIDER_PROTOCOL:-chat_completions}

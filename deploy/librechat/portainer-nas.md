@@ -4,6 +4,8 @@ Linux amd64 NAS의 Portainer에서 Docker Standalone 환경을 사용합니다. 
 
 배포 이미지는 `mongo:8.0.40`, `librechat/librechat:v0.8.9`, `pjjpjj111/prompt-airlock:latest` 세 종류입니다. 스크립트와 기본 설정은 Prompt Airlock 이미지가 제공합니다. 처음 설치하거나 이전 배포에서 올릴 때는 Portainer에서 최신 Gateway 이미지를 다시 받습니다.
 
+x86-64 NAS에서 AVX가 없다면 `PA_MONGO_IMAGE=mongo:4.4.30`을 지정하고 새 스택 이름과 빈 저장 위치를 사용합니다. 4.4의 첫 실행에서 기존 MongoDB 데이터가 감지되면 기동을 중단합니다. MongoDB 4.4는 지원이 끝났으므로 접근을 제한한 호환 환경에 사용합니다. [MongoDB 지원 일정](https://www.mongodb.com/legal/support-policy/legacy)
+
 ## 1. 저장 위치를 정합니다
 
 `PA_DATA_ROOT`를 비워 두면 Docker가 현재 스택 이름으로 저장 볼륨을 자동 생성합니다. 계정·대화·첨부·탐지 모델·Gateway 설정과 감사 로그는 볼륨을 삭제하기 전까지 보존됩니다. 같은 스택 이름을 사용하면 컨테이너를 다시 만들어도 기존 볼륨을 연결합니다. `PA_FETCH_MODELS=true`로 첫 실행에 탐지 모델을 준비합니다.
@@ -66,13 +68,13 @@ PA_DATA_ROOT/
 
    Portainer와 Docker 호스트 관리자는 입력한 자격을 열람할 수 있습니다. 스택 환경변수와 백업 접근을 관리자로 제한합니다. 설정 확인은 값이 출력되는 `docker compose config` 대신 `docker compose config --quiet`를 사용합니다.
 
-4. `Deploy the stack`을 누릅니다. `gateway-volumes`, `gateway-config`, `gateway-models`는 `Exited (0)`, `gateway-credential`, Gateway와 MongoDB는 `healthy`, LibreChat `api`는 `running`이면 정상입니다. 제공자 모델이나 자격을 바꿀 때는 환경변수를 수정하고 `Update the stack`을 실행합니다. [Portainer 스택 등록](https://docs.portainer.io/user/docker/stacks/add)
+4. `Deploy the stack`을 누릅니다. `gateway-volumes`, `gateway-tls`, `gateway-config`, `gateway-models`는 `Exited (0)`, `gateway-credential`, Gateway와 MongoDB는 `healthy`, LibreChat `api`는 `running`이면 정상입니다. 제공자 모델이나 자격을 바꿀 때는 환경변수를 수정하고 `Update the stack`을 실행합니다. [Portainer 스택 등록](https://docs.portainer.io/user/docker/stacks/add)
 
 LibreChat은 DB와 내부 TLS 인증서 준비가 끝나면 시작합니다. 모델 준비 중에도 로그인 화면을 열 수 있고, 채팅 전송에는 정상 Gateway가 필요합니다. Gateway는 기동할 때 전체 준비 검사를 하고 이후에는 프로세스와 수신 포트를 확인합니다.
 
 MongoDB는 시작 시 복구에 60초의 유예를 두고 로컬 `ping`을 검사합니다. 검사 한 번의 제한은 기본 30초이며 Portainer의 `PA_MONGO_HEALTH_TIMEOUT`으로 조정합니다. 실패 기록만 보려면 NAS에서 `docker inspect --format '{{json .State.Health}}' 스택이름-mongodb-1`을 실행합니다. 전체 Inspect 출력에는 DB 비밀번호가 들어 있습니다.
 
-초기화 컨테이너의 `Exited (0)`은 정상 완료 기록입니다. 그대로 두어도 되고, 화면에서 정리하려면 스택이 정상 기동한 뒤 `gateway-volumes`, `gateway-config`, `gateway-models` 세 컨테이너만 삭제합니다. 볼륨은 보존합니다. 다음 스택 배포 때 Compose가 필요한 초기화 컨테이너를 다시 만듭니다.
+초기화 컨테이너의 `Exited (0)`은 정상 완료 기록입니다. 그대로 두어도 되고, 화면에서 정리하려면 스택이 정상 기동한 뒤 `gateway-volumes`, `gateway-tls`, `gateway-config`, `gateway-models` 컨테이너를 삭제합니다. 볼륨은 보존합니다. 다음 스택 배포 때 Compose가 필요한 초기화 컨테이너를 다시 만듭니다.
 
 ## 3. 접속하고 첫 계정을 만듭니다
 

@@ -104,7 +104,7 @@ test('Portainer 스택은 NAS 경로를 생략하면 선언된 Docker 볼륨을 
     assert.match(stack, new RegExp(`^  ${volume}:$`, 'm'));
     return `${volume}/${folder}`;
   });
-  assert.equal(switches.length, 11);
+  assert.equal(switches.length, 14);
   assert.deepEqual([...new Set(sources)].sort(), [
     'app_trust/app-trust', 'gateway_audit/gateway-audit', 'gateway_input/gateway-input',
     'gateway_models/models', 'gateway_runtime/gateway-runtime', 'librechat_uploads/uploads', 'mongodb_data/mongo',
@@ -140,8 +140,9 @@ test('Portainer 앱 주소와 포트의 기본값이 일치하고 수신 주소�
 
 test('Portainer 스택은 세 가지 이미지 태그를 직접 사용한다', () => {
   const images = [...portainerStack.matchAll(/^    image: (\S+)$/gm)].map(([, image]) => image);
-  assert.equal(images.length, 7);
-  assert.deepEqual([...new Set(images)].sort(), ['librechat/librechat:v0.8.9', 'mongo:8.0.40', 'pjjpjj111/prompt-airlock:latest']);
+  assert.equal(images.length, 8);
+  assert.deepEqual([...new Set(images)].sort(), ['${PA_MONGO_IMAGE:-mongo:8.0.40}', 'librechat/librechat:v0.8.9', 'pjjpjj111/prompt-airlock:latest']);
+  assert.equal(images.filter(image => image === '${PA_MONGO_IMAGE:-mongo:8.0.40}').length, 2);
 });
 
 test('Portainer 자격 발급, 만료와 입력 오류를 합성 자격으로 확인한다', async () => {

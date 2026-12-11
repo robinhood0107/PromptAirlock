@@ -10,6 +10,7 @@
 !deploy/gateway/portainer/credential.mjs
 !deploy/gateway/portainer/app.mjs
 !deploy/gateway/portainer/mongo.sh
+!deploy/gateway/portainer/mongo-health.sh
 !deploy/librechat/
 !deploy/librechat/librechat.yaml
 !deploy/librechat/mongo-init.js
