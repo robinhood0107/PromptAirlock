@@ -38,7 +38,7 @@ PA_DATA_ROOT/
 ## 2. Portainer에 스택을 등록합니다
 
 1. `Stacks → Add stack → Web editor`에서 [Compose 파일](compose.portainer.yaml)의 Raw 원본 전체를 붙여넣습니다. 기존 스택은 같은 이름과 저장 경로로 Editor를 갱신합니다.
-2. `Environment variables`에 [변수 예제](portainer.env.example)를 채웁니다. 운영 중인 스택은 기존 앱 토큰과 DB 비밀번호를 재사용합니다.
+2. 새 설치는 접근이 제한된 폴더에서 `node new-portainer-env.mjs fresh.env`를 실행합니다. [생성 도구](new-portainer-env.mjs)는 암호화 키와 IV, 세션 비밀, DB 암호, 출처 토큰과 해시를 함께 만듭니다. Portainer의 `Environment variables → Load variables from .env file`로 생성 파일을 불러오고 아래 제공자 설정을 추가합니다. 운영 중인 스택을 업데이트할 때는 기존 값을 사용합니다. [전체 변수 목록](portainer.env.example)
 
    ```dotenv
    PA_DATA_ROOT=

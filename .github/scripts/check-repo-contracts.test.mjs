@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, verify } from 'node:crypto';
+import { createHash, generateKeyPairSync, verify } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { mkdtempSync, readFileSync, rmdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +9,29 @@ import test from 'node:test';
 import { checkVersions, inspectLinks } from './check-repo-contracts.mjs';
 
 const portainerStack = readFileSync(new URL('../../deploy/librechat/compose.portainer.yaml', import.meta.url), 'utf8');
+
+test('신규 스택의 자격 길이와 토큰 쌍을 확인하고 기존 파일 덮어쓰기를 거부한다', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pa-fresh-env-'));
+  const file = join(dir, 'fresh.env');
+  const generator = fileURLToPath(new URL('../../deploy/librechat/new-portainer-env.mjs', import.meta.url));
+  const run = () => spawnSync(process.execPath, [generator, file]);
+  try {
+    assert.equal(run().status, 0);
+    const original = readFileSync(file, 'utf8');
+    const values = Object.fromEntries(original.trimEnd().split('\n').map(line => line.split('=')));
+    assert.ok(/^[0-9a-f]{32}$/.test(values.CREDS_IV));
+    const secrets = ['CREDS_KEY', 'JWT_SECRET', 'JWT_REFRESH_SECRET', 'MONGO_APP_PASSWORD', 'MONGO_ROOT_PASSWORD'].map(name => values[name]);
+    assert.ok(secrets.every(value => /^[0-9a-f]{64}$/.test(value)));
+    assert.equal(new Set(secrets).size, secrets.length);
+    assert.ok(/^[\w-]{43}$/.test(values.PROMPT_AIRLOCK_TOKEN));
+    assert.ok(createHash('sha256').update(values.PROMPT_AIRLOCK_TOKEN).digest('hex') === values.PA_ORIGIN_TOKEN_SHA256);
+    assert.notEqual(run().status, 0);
+    assert.ok(readFileSync(file, 'utf8') === original);
+  } finally {
+    rmSync(file, { force: true });
+    rmdirSync(dir);
+  }
+});
 
 test('깨진 경로와 앵커를 잡고 정상 경로와 앵커를 허용한다', () => {
   const files = new Map([
