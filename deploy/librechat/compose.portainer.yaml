@@ -30,17 +30,8 @@ services:
       - source: librechat_config
         target: /app/librechat.yaml
     volumes:
-      - type: bind
-        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/app-trust
-        target: /run/librechat/trust
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/uploads
-        target: /app/uploads
-        bind:
-          create_host_path: false
+      - "${PA_DATA_ROOT:-app_trust}${PA_DATA_ROOT:+/app-trust}:/run/librechat/trust:ro"
+      - "${PA_DATA_ROOT:-librechat_uploads}${PA_DATA_ROOT:+/uploads}:/app/uploads"
 
   mongodb:
     image: mongo:8.0.40@sha256:a41c17abd625b1417858c7c316906cf295f219a8d2fa19340b96be04b3233908
@@ -63,11 +54,7 @@ services:
       - source: mongo_init
         target: /docker-entrypoint-initdb.d/10-create-app-user.js
     volumes:
-      - type: bind
-        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/mongo
-        target: /data/db
-        bind:
-          create_host_path: false
+      - "${PA_DATA_ROOT:-mongodb_data}${PA_DATA_ROOT:+/mongo}:/data/db"
 
   gateway:
     image: pjjpjj111/prompt-airlock:latest
@@ -90,40 +77,47 @@ services:
     environment:
       PA_GATEWAY_MANAGED_CONFIG: "1"
     volumes:
-      - type: bind
-        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/gateway-input
-        target: /run/prompt-airlock
-        read_only: true
-        bind:
-          create_host_path: false
+      - "${PA_DATA_ROOT:-gateway_input}${PA_DATA_ROOT:+/gateway-input}:/run/prompt-airlock:ro"
       - type: volume
         source: provider_credential
         target: /run/provider-credential
         read_only: true
         volume:
           nocopy: true
-      - type: bind
-        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/models
-        target: /opt/prompt-airlock/share/models
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/gateway-runtime
-        target: /var/lib/prompt-airlock
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/gateway-audit
-        target: /var/lib/prompt-airlock/audit
-        bind:
-          create_host_path: false
+      - "${PA_DATA_ROOT:-gateway_models}${PA_DATA_ROOT:+/models}:/opt/prompt-airlock/share/models:ro"
+      - "${PA_DATA_ROOT:-gateway_runtime}${PA_DATA_ROOT:+/gateway-runtime}:/var/lib/prompt-airlock"
+      - "${PA_DATA_ROOT:-gateway_audit}${PA_DATA_ROOT:+/gateway-audit}:/var/lib/prompt-airlock/audit"
     healthcheck:
       test: ["CMD", "/opt/prompt-airlock/bin/prompt-airlock", "check", "/var/lib/prompt-airlock/config.json"]
       interval: 15s
       timeout: 5s
       retries: 4
       start_period: 30s
+
+  # Docker가 새로 만든 볼륨의 최상위 디렉터리만 앱 계정에 넘깁니다.
+  gateway-volumes:
+    image: mongo:8.0.40@sha256:a41c17abd625b1417858c7c316906cf295f219a8d2fa19340b96be04b3233908
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PA_DATA_ROOT: "${PA_DATA_ROOT:-}"
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        if [ -z "$$PA_DATA_ROOT" ]; then
+          chown 1000:1000 /owned/input /owned/trust /owned/runtime /owned/audit /owned/models /owned/uploads
+        fi
+    volumes:
+      - gateway_input:/owned/input
+      - app_trust:/owned/trust
+      - gateway_runtime:/owned/runtime
+      - gateway_audit:/owned/audit
+      - gateway_models:/owned/models
+      - librechat_uploads:/owned/uploads
 
   # 설정과 로컬 TLS 자료를 먼저 준비한 뒤, Gateway를 읽기 전용으로 실행합니다.
   gateway-config:
@@ -132,6 +126,9 @@ services:
     network_mode: none
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    depends_on:
+      gateway-volumes:
+        condition: service_completed_successfully
     entrypoint: ["/bin/sh", "-euc"]
     command:
       - |
@@ -171,22 +168,9 @@ services:
       - source: gateway_config
         target: /staged/gateway.json
     volumes:
-      - type: bind
-        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/gateway-input
-        target: /seed
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/gateway-runtime
-        target: /existing
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/app-trust
-        target: /app-trust
-        bind:
-          create_host_path: false
+      - "${PA_DATA_ROOT:-gateway_input}${PA_DATA_ROOT:+/gateway-input}:/seed"
+      - "${PA_DATA_ROOT:-gateway_runtime}${PA_DATA_ROOT:+/gateway-runtime}:/existing:ro"
+      - "${PA_DATA_ROOT:-app_trust}${PA_DATA_ROOT:+/app-trust}:/app-trust"
 
   gateway-credential:
     image: ${PA_LIBRECHAT_REPO:?set the LibreChat repository from compose.yaml}:v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b
@@ -336,6 +320,9 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    depends_on:
+      gateway-volumes:
+        condition: service_completed_successfully
     environment:
       PA_FETCH_MODELS: ${PA_FETCH_MODELS:-false}
     entrypoint: ["/bin/sh", "-euc"]
@@ -367,13 +354,16 @@ services:
           mv -f "$$staged/$$name" "/models/ner/$$name"
         done
     volumes:
-      - type: bind
-        source: ${PA_DATA_ROOT:?set PA_DATA_ROOT}/models
-        target: /models
-        bind:
-          create_host_path: false
+      - "${PA_DATA_ROOT:-gateway_models}${PA_DATA_ROOT:+/models}:/models"
 
 volumes:
+  app_trust:
+  gateway_audit:
+  gateway_input:
+  gateway_models:
+  gateway_runtime:
+  librechat_uploads:
+  mongodb_data:
   provider_credential:
     driver: local
     driver_opts:

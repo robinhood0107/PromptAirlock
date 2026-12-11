@@ -30,15 +30,26 @@ test('CMake·vcpkg·Cargo 표기와 잠금 파일 버전을 대조한다', () =>
   assert.throws(() => checkVersions((name) => data[name]), /manifest_version/);
 });
 
-test('Portainer 스택은 볼륨 유형을 명시한다', () => {
+test('Portainer 스택은 NAS 경로를 생략하면 선언된 Docker 볼륨을 연결한다', () => {
   const file = new URL('../../deploy/librechat/compose.portainer.yaml', import.meta.url);
   const stack = readFileSync(file, 'utf8');
   assert.doesNotMatch(stack, /^\s*(?:-\s+)?<<:/m);
   const volumeBlocks = stack.matchAll(/^    volumes:\r?\n((?:^ {6,}[^\r\n]+\r?\n)+)/gm);
   const entries = [...volumeBlocks].flatMap(([, block]) => [...block.matchAll(/^      - (.+)$/gm)]);
-  assert.equal(entries.length, 13);
-  assert.equal(entries.filter(([, entry]) => entry === 'type: bind').length, 11);
-  assert.equal(entries.filter(([, entry]) => entry === 'type: volume').length, 2);
+  const mounts = entries.map(([, entry]) => entry);
+  const switches = mounts.filter((entry) => entry.startsWith('"${PA_DATA_ROOT:'));
+  const sources = switches.map((entry) => {
+    const [, volume, folder] = entry.match(/^"\$\{PA_DATA_ROOT:-([a-z_]+)\}\$\{PA_DATA_ROOT:\+\/([a-z-]+)\}:\/[^\s]+"$/);
+    assert.match(stack, new RegExp(`^  ${volume}:$`, 'm'));
+    return `${volume}/${folder}`;
+  });
+  assert.equal(switches.length, 11);
+  assert.deepEqual([...new Set(sources)].sort(), [
+    'app_trust/app-trust', 'gateway_audit/gateway-audit', 'gateway_input/gateway-input',
+    'gateway_models/models', 'gateway_runtime/gateway-runtime', 'librechat_uploads/uploads', 'mongodb_data/mongo',
+  ]);
+  assert.doesNotMatch(stack, /\$\{PA_DATA_ROOT:\?/);
+  assert.equal(mounts.filter((entry) => entry === 'type: volume').length, 2);
 });
 
 test('Portainer 모델 가져오기는 빌드와 동일한 커밋과 해시를 사용한다', () => {

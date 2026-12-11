@@ -2,9 +2,11 @@
 
 Linux amd64 NAS의 Portainer에서 Docker Standalone 환경을 사용합니다. Compose 2.23.1 이상이 필요합니다. [일반 Linux 서버 설치](README.md)
 
-## 1. NAS에 빈 폴더를 만듭니다
+## 1. 저장 위치를 정합니다
 
-아래는 `/volume1/docker/prompt-airlock`을 데이터 경로로 사용하는 예입니다. 실제 NAS 경로에 맞춰 `root`와 `PA_DATA_ROOT`를 같은 값으로 지정합니다. 새 설치에서 NAS 터미널로 실행합니다.
+`PA_DATA_ROOT`를 비워 두면 Docker가 현재 스택 이름으로 저장 볼륨을 자동 생성합니다. 계정·대화·첨부·탐지 모델·Gateway 설정과 감사 로그는 볼륨을 삭제하기 전까지 보존됩니다. 같은 스택 이름을 사용하면 컨테이너를 다시 만들어도 기존 볼륨을 연결합니다. `PA_FETCH_MODELS=true`로 첫 실행에 탐지 모델을 준비합니다.
+
+NAS의 특정 폴더에 저장하려면 `PA_DATA_ROOT`에 절대 경로를 넣습니다. 아래는 `/volume1/docker/prompt-airlock`을 사용하는 예입니다. 새 경로를 준비할 때 NAS 터미널에서 실행합니다.
 
 ```sh
 root=/volume1/docker/prompt-airlock
@@ -29,13 +31,15 @@ PA_DATA_ROOT/
 - `PA_FETCH_MODELS=true`이면 시작할 때 고정 커밋에서 모델, 토크나이저, 설정을 받아 SHA-256을 확인하고 `models/ner/`에 저장합니다. 오프라인이면 검증된 설치 묶음의 `share/models/` 내용을 `models/`에 넣고 `PA_FETCH_MODELS=false`로 둡니다.
 - 첫 실행에 Gateway 설정, 내부 TLS 인증서와 공개 CA를 생성합니다. 사설 CA를 쓰는 외부 제공자는 `gateway-input/certs/provider-ca.pem`을 추가합니다. 자체 Gateway 인증서를 쓰는 경우 같은 폴더에 `server.pem`, `server.key`, `ca.pem`을 두고 SAN에 `IP:127.0.0.1`을 포함합니다.
 
+기존 스택을 업데이트할 때는 현재의 `PA_DATA_ROOT` 값과 스택 이름을 유지합니다. 저장 방식을 바꾸면 새 저장 위치에 연결되므로, 기존 계정과 대화를 이어 쓰려면 먼저 데이터를 옮깁니다. Docker 볼륨을 사용하는 스택을 내릴 때는 볼륨 삭제 옵션을 선택하지 않습니다.
+
 ## 2. Portainer에 스택을 등록합니다
 
 1. `Stacks → Add stack → Web editor`에서 [단일 Compose 파일](compose.portainer.yaml) 전체를 붙여넣습니다.
 2. `Environment variables`에 [변수 예제](portainer.env.example)를 채웁니다. 운영 중인 스택은 기존 앱 토큰과 DB 비밀번호를 재사용합니다.
 
    ```dotenv
-   PA_DATA_ROOT=/volume1/docker/prompt-airlock
+   PA_DATA_ROOT=
    PA_FETCH_MODELS=true
    PA_WEB_PORT=38080
    ```
@@ -64,7 +68,7 @@ PA_DATA_ROOT/
 
    Portainer와 Docker 호스트 관리자는 입력한 자격을 열람할 수 있습니다. 스택 환경변수와 백업 접근을 관리자로 제한합니다. 설정 확인은 값이 출력되는 `docker compose config` 대신 `docker compose config --quiet`를 사용합니다.
 
-4. `Deploy the stack`을 누릅니다. `gateway-config`와 `gateway-models`는 `Exited (0)`, `gateway-credential`, Gateway와 MongoDB는 `healthy`, LibreChat `api`는 `running`이면 정상입니다. 제공자 모델이나 자격을 바꿀 때는 환경변수를 수정하고 `Update the stack`을 실행합니다. [Portainer 스택 등록](https://docs.portainer.io/user/docker/stacks/add)
+4. `Deploy the stack`을 누릅니다. `gateway-volumes`, `gateway-config`, `gateway-models`는 `Exited (0)`, `gateway-credential`, Gateway와 MongoDB는 `healthy`, LibreChat `api`는 `running`이면 정상입니다. 제공자 모델이나 자격을 바꿀 때는 환경변수를 수정하고 `Update the stack`을 실행합니다. [Portainer 스택 등록](https://docs.portainer.io/user/docker/stacks/add)
 
 ## 3. 접속하고 첫 계정을 만듭니다
 
