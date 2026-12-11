@@ -20,6 +20,10 @@ using json = nlohmann::json;
 
 constexpr std::array<std::string_view, 5> forbidden_keys = {"tool_calls", "function_call", "audio", "images",
                                                             "logprobs"};
+constexpr std::array<std::string_view, 8> non_text_generate_part_keys = {
+    "inlineData", "fileData", "functionCall", "functionResponse",
+    "executableCode", "codeExecutionResult", "toolCall", "toolResponse",
+};
 
 // 위치를 따라가며 선택한 규격의 허용 응답 필드만 꺼내는 SAX 핸들러.
 class AnswerSax {
@@ -43,7 +47,10 @@ public:
         }
         return value();
     }
-    bool boolean(bool) { return value(); }
+    bool boolean(bool v) {
+        if (is_generate_part_field("thought")) return !v || fail(AnswerError::Forbidden);
+        return value();
+    }
     bool number_integer(json::number_integer_t v) { return integer(v); }
     bool number_unsigned(json::number_unsigned_t v) {
         return integer(v > static_cast<json::number_unsigned_t>(std::numeric_limits<std::int64_t>::max()) ? -1 : static_cast<std::int64_t>(v));
@@ -95,8 +102,10 @@ public:
                                    parent_at({"candidates", "0", "content", "parts", "0"});
         const bool message_part = protocol_ == ProviderProtocol::Messages && parent_at({"content", "0"});
         top.key = name;
-        // 불투명한 추론 서명은 문자열 형식만 확인하고 답변과 대화 이력에서 제외합니다.
-        if (generate_part && name != "text" && name != "thoughtSignature") return fail(AnswerError::Forbidden);
+        // 부가 필드는 결과에 넣지 않고, 텍스트와 배타적인 본문 유형은 거절합니다.
+        if (generate_part && std::ranges::find(non_text_generate_part_keys, name) != non_text_generate_part_keys.end()) {
+            return fail(AnswerError::Forbidden);
+        }
         if (message_part && name != "type" && name != "text") return fail(AnswerError::Forbidden);
         return true;
     }
@@ -156,6 +165,10 @@ private:
         return !stack_.empty() && stack_.back().array && parent_at(path);
     }
 
+    [[nodiscard]] bool is_generate_part_field(std::string_view key) const {
+        return protocol_ == ProviderProtocol::GenerateContent && at({"candidates", "0", "content", "parts", "0", key});
+    }
+
     [[nodiscard]] bool is_usage_value() const {
         return (protocol_ == ProviderProtocol::ChatCompletions &&
                 (at({"usage", "prompt_tokens"}) || at({"usage", "completion_tokens"}) ||
@@ -182,8 +195,7 @@ private:
         if (protocol_ == ProviderProtocol::Messages && !string_value && at({"content", "0", "type"})) {
             return fail(AnswerError::Forbidden);
         }
-        if (protocol_ == ProviderProtocol::GenerateContent && !string_value &&
-            at({"candidates", "0", "content", "parts", "0", "thoughtSignature"})) {
+        if (is_generate_part_field("thought") || (!string_value && is_generate_part_field("thoughtSignature"))) {
             return fail(AnswerError::Forbidden);
         }
         return true;

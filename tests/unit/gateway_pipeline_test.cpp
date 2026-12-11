@@ -351,7 +351,8 @@ TEST_F(GatewayPipeline, AdapterAuditKeepsOnlyOutputCheckedText) {
     ASSERT_TRUE(log);
     answer_ = [](const std::string&) {
         return R"({"metadata":"private-upstream-detail","candidates":[{"content":{"role":"model","parts":[)"
-               R"({"text":"확인","thoughtSignature":"c2lnbmF0dXJlLW11c3Qtbm90LWxlYWs="}]},"finishReason":"STOP"}]})";
+               R"({"text":"확인","thoughtSignature":"c2lnbmF0dXJlLW11c3Qtbm90LWxlYWs=",)"
+               R"("futureMetadata":{"text":"private-part-detail"}}]},"finishReason":"STOP"}]})";
     };
     const auto pipeline = make(detectors_, gw::pipeline_in_flight_limit, gw::request_time_limit, {}, log->get(), {},
                                gw::ProviderProtocol::GenerateContent);
@@ -359,6 +360,7 @@ TEST_F(GatewayPipeline, AdapterAuditKeepsOnlyOutputCheckedText) {
     EXPECT_EQ(accepted.status, 200u);
     EXPECT_EQ(json::parse(accepted.body)["choices"][0]["message"]["content"], "확인");
     EXPECT_EQ(accepted.body.find("c2lnbmF0dXJlLW11c3Qtbm90LWxlYWs="), std::string::npos);
+    EXPECT_EQ(accepted.body.find("private-part-detail"), std::string::npos);
 
     answer_ = [](const std::string&) {
         return R"({"candidates":[{"content":{"role":"model","parts":[{"text":"주민번호 900101-1234567"}]},"finishReason":"STOP"}]})";
@@ -383,6 +385,7 @@ TEST_F(GatewayPipeline, AdapterAuditKeepsOnlyOutputCheckedText) {
     EXPECT_NE(audit_text.find("확인"), std::string::npos);
     EXPECT_EQ(audit_text.find("private-upstream-detail"), std::string::npos);
     EXPECT_EQ(audit_text.find("c2lnbmF0dXJlLW11c3Qtbm90LWxlYWs="), std::string::npos);
+    EXPECT_EQ(audit_text.find("private-part-detail"), std::string::npos);
     EXPECT_EQ(audit_text.find("900101-1234567"), std::string::npos);
     std::filesystem::remove_all(dir);
 }

@@ -118,6 +118,32 @@ TEST(GatewayResponseJson, IgnoresGeneratedThoughtSignatureOnTextOnlyAnswer) {
               gw::AnswerError::Forbidden);
 }
 
+TEST(GatewayResponseJson, IgnoresAdditionalMetadataOnGeneratedTextOnlyAnswer) {
+    const json reply = generated_answer({
+        {"text", "답입니다"}, {"thought", false},
+        {"futureMetadata", {{"text", "버리는 부가 정보"}, {"detail", json::array({1, true, nullptr})}}},
+    });
+    const auto parsed = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->content.view(), "답입니다");
+}
+
+TEST(GatewayResponseJson, RejectsNonTextPayloadMixedIntoGeneratedTextPart) {
+    for (const auto* key : {"inlineData", "fileData", "functionCall", "functionResponse",
+                            "executableCode", "codeExecutionResult", "toolCall", "toolResponse"}) {
+        const auto reply = generated_answer({{"text", "답입니다"}, {key, json::object()}});
+        const auto parsed = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
+        ASSERT_FALSE(parsed.has_value()) << key;
+        EXPECT_EQ(parsed.error(), gw::AnswerError::Forbidden) << key;
+    }
+    for (const auto& thought : {json(true), json("false"), json(nullptr)}) {
+        const auto reply = generated_answer({{"text", "추론 요약"}, {"thought", thought}});
+        const auto parsed = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
+        ASSERT_FALSE(parsed.has_value());
+        EXPECT_EQ(parsed.error(), gw::AnswerError::Forbidden);
+    }
+}
+
 TEST(GatewayResponseJson, ReadsMessagesAndMapsItsFinishStatus) {
     const auto parsed = gw::parse_provider_answer(messages_answer().dump(), gw::ProviderProtocol::Messages);
     ASSERT_TRUE(parsed.has_value());
@@ -165,6 +191,15 @@ TEST(GatewayResponseJson, NewFormatsKeepDuplicateKeyAndDepthGuards) {
     const std::string duplicate_generated =
         R"({"candidates":[{"content":{"role":"model","parts":[{"text":"a","text":"b"}]}}]})";
     EXPECT_EQ(gw::parse_provider_answer(duplicate_generated, gw::ProviderProtocol::GenerateContent).error(),
+              gw::AnswerError::Malformed);
+    const std::string duplicate_metadata =
+        R"({"candidates":[{"content":{"role":"model","parts":[{"text":"a","extra":{"x":1,"x":2}}]}}]})";
+    EXPECT_EQ(gw::parse_provider_answer(duplicate_metadata, gw::ProviderProtocol::GenerateContent).error(),
+              gw::AnswerError::Malformed);
+    const std::string deep_metadata =
+        R"({"candidates":[{"content":{"role":"model","parts":[{"text":"a","extra":)" +
+        std::string(20, '[') + "0" + std::string(20, ']') + "}]}}]}";
+    EXPECT_EQ(gw::parse_provider_answer(deep_metadata, gw::ProviderProtocol::GenerateContent).error(),
               gw::AnswerError::Malformed);
     const std::string duplicate_messages =
         R"({"role":")" + model_role() + R"(","content":[{"type":"text","text":"a","text":"b"}]})";
