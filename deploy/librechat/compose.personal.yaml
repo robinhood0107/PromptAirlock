@@ -16,9 +16,6 @@ services:
       PROMPT_AIRLOCK_PERSONAL_TLS_KEY_FILE: /run/personal-app/broker.key
       PROMPT_AIRLOCK_PERSONAL_TLS_CERT_FILE: /run/personal-app/broker.pem
       PROMPT_AIRLOCK_PERSONAL_TOKEN_FILE: /run/personal-app/broker.token
-    depends_on:
-      gateway-personal:
-        condition: service_healthy
     volumes:
       - ../../examples/librechat/librechat.personal.yaml:/app/librechat.yaml:ro
       - ${PA_PERSONAL_APP_INPUT:?set the protected LibreChat input folder}:/run/personal-app:ro
