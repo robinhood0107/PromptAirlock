@@ -48,7 +48,7 @@ PA_DATA_ROOT/
    |---|---|
    | `PA_WEB_PORT` | NAS에서 LibreChat이 듣는 포트입니다. 생략하면 `3080`입니다. |
    | `PA_WEB_URL` | HTTPS 프록시를 쓰면 브라우저에서 접속할 주소를 넣습니다. 예를 들어 `https://chat.example.com`입니다. SSH 터널로 접속하면 비워 둡니다. |
-   | `PA_LIBRECHAT_REPO` | [기본 Compose](compose.yaml)의 `api.image`에서 버전과 digest 앞의 저장소 이름만 넣습니다. 단일 스택이 버전과 digest를 붙입니다. |
+   | `PA_LIBRECHAT_REPO` | 기본값은 `docker.io/librechat/librechat`입니다. 기존 스택에 이 변수가 있다면 기본값으로 바꾸거나 항목을 제거합니다. Compose가 기존 `v0.8.9`와 같은 digest를 사용합니다. |
    | `PA_PROVIDER_URL`, `PA_PROVIDER_MODEL` | 제공자의 HTTPS API 전체 주소와 해당 모델 ID를 넣습니다. |
    | `PA_PROVIDER_PROTOCOL`, `PA_PROVIDER_CREDENTIAL_MODE` | Chat Completions 호환 API는 `chat_completions`, `bearer`를 씁니다. Generate Content API는 `generate_content`와 제공자가 요구하는 `bearer` 또는 `api_key_header`를 씁니다. |
    | `PROMPT_AIRLOCK_TOKEN`, `PA_ORIGIN_TOKEN_SHA256` | `docker run --rm --network none pjjpjj111/prompt-airlock:latest issue-token librechat` 한 번으로 받은 토큰과 SHA-256을 넣습니다. |
