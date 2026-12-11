@@ -18,6 +18,8 @@
 | Personal Messages | Messages 규격의 API 키와 모델 목록 |
 | Personal Cloud | 운영자가 허용한 모델 후보. 실제 생성 권한은 연결한 계정과 프로젝트에서 확인 |
 
+앱을 재기동했다면 승인 표지의 유효 시간이 지나도록 5분 기다린 뒤 새 대화를 시작합니다.
+
 ## 관리자
 
 | 업무 | 방법 |
@@ -67,6 +69,8 @@ docker compose -p librechat-local -f compose.yaml -f compose.personal.yaml ps
 ```
 
 중앙 모델을 여러 개 제공하려면 [중앙 모델 목록](central-model-routing.md#모델-목록과-갱신)을 만든 뒤 앱에 부모 폴더를 읽기 전용으로 연결합니다. `PROMPT_AIRLOCK_MODEL_ROUTES_FILE`을 그 컨테이너의 `models.json` 경로로 지정합니다. 중앙 모델 변경과 개인 키 등록은 각자 따로 적용됩니다.
+
+개인 연결의 제공자 주소나 허용 모델을 바꿀 때는 대기 중인 승인을 마친 뒤 `profiles.json`을 갱신하고 앱을 다시 시작합니다.
 
 게이트웨이와 내부 처리기는 루프백에 둡니다. 원격 운영의 경우 실제 호스트에서 포트 차단, 로그인 세션과 승인 출처, 해당 주소의 TLS, 파일 권한 및 복구를 확인해야 합니다. [배포 전 접근 통제](../deploy/librechat/README.md#배포-전-접근-통제)
 

@@ -190,7 +190,7 @@ LibreChat이 기본 채팅 화면입니다. 관리자가 제공한 중앙 모델
 | 문서 첨부 | 지원 파일을 별도로 읽고 글 전체를 검사합니다. 형식, 용량과 모드의 차이는 [문서 입력](docs/file-input.md)에서 확인합니다. |
 | 미리보기 | 모델 호출 없이 가명화 결과와 판정을 확인합니다. [미리보기 절차](docs/local-console.md#미리보기) |
 | 확인과 차단 | 승인해야 하는 요청은 대기하고, 허용되지 않는 등급이나 정보는 막습니다. 채팅 화면의 승인, 취소와 수정은 [승인 연동](docs/approval-integration.md)에 설명합니다. |
-| 모델 선택 | 운영자 중앙 모델과 개인 키 모델을 별개로 제공합니다. 개인 키의 조회, 삭제와 사용 범위는 [사용자 안내](docs/librechat-personal-accounts.md#사용자)에 있습니다. |
+| 모델 선택 | 운영자 중앙 모델과 개인 키 모델을 별개로 제공합니다. 개인 키를 등록하거나 삭제하는 방법은 [사용자 안내](docs/librechat-personal-accounts.md#사용자)에 있습니다. |
 
 | 관리자 기능 | 설정과 검증 |
 |---|---|
@@ -201,7 +201,14 @@ LibreChat이 기본 채팅 화면입니다. 관리자가 제공한 중앙 모델
 | 다른 앱과 직접 API | HTTPS 기반 채팅, 미리보기, 승인 규격을 제공합니다. [앱 연결](docs/compatible-chat-apps.md), [API 연동](docs/approval-integration.md) |
 | 감사와 보존 | 권한 있는 로컬 관리자 출처에서 통계와 제한된 전송 이력을 확인합니다. 앱의 원문 보관과 감사의 보관 범위는 각각 통제합니다. [감사와 운영](docs/adr/0021-audit-and-operations.md), [백업과 복구](deploy/librechat/README.md#저장-보존-백업과-복구) |
 | 제공자 자격과 장애 | 정적 키와 만료 토큰의 교체, 제한된 재시도, 인증·할당량 오류를 관리합니다. [자격 운영](docs/provider-credential-operations.md) |
-| 배포 선택 | 기본 LibreChat Compose, 선택형 Open WebUI 연결, 네이티브 콘솔을 지원합니다. 이미지, 런타임 입력 및 데이터 볼륨을 분리합니다. [배포 안내](deploy/librechat/README.md), [설치 묶음](deploy/native/README.md) |
+| 배포 선택 | 기본 LibreChat Compose, 텍스트 전용 Open WebUI 승인 연결, 네이티브 콘솔을 지원합니다. 이미지, 런타임 입력 및 데이터 볼륨을 분리합니다. [배포 안내](deploy/librechat/README.md), [설치 묶음](deploy/native/README.md) |
+
+### 관리자가 중앙 모델을 추가하는 순서
+
+1. 게이트웨이의 `provider.model`에 실제 모델 ID를 넣습니다. 키와 만료 토큰은 [보호된 자격 파일](docs/provider-credential-operations.md)에 둡니다.
+2. 허용 정책을 설정한 뒤 `prompt-airlock check CONFIG.json`을 실행하고 합성 요청을 한 건 보냅니다.
+3. [중앙 모델 목록](docs/central-model-routing.md#모델-목록과-갱신)에 모델 별칭과 게이트웨이 주소를 등록합니다. 로컬 실행 모델의 추론 강도는 [중앙 설정](docs/central-model-routing.md#중앙-파일에서-추론-강도-바꾸기)에서 바꿉니다.
+4. 개인 키를 넣지 않은 일반 계정으로 로그인해 모델이 보이고 응답하는지 확인합니다.
 
 ## 라이선스
 
