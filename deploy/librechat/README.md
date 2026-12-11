@@ -123,12 +123,27 @@ docker image inspect pjjpjj111/prompt-airlock:latest --format '{{json .RepoDiges
 
 | 대상 | 규칙 |
 |---|---|
-| Prompt Airlock Gateway | Docker Hub에서는 `:latest`를 사용합니다. 배포 기록에 [CMake 제품 버전](../../CMakeLists.txt), 소스 커밋 SHA, 이미지 digest를 남깁니다. |
-| 제품 버전 | `MAJOR.MINOR.PATCH`를 사용합니다. 호환성이 깨지는 변경은 MAJOR, 호환 기능 추가는 MINOR, 버그와 보안 수정은 PATCH를 올립니다. CMake, Vault, 패키지 버전 일치를 CI에서 확인합니다. |
+| Prompt Airlock Gateway | Docker Hub에 `:1.0.0` 같은 버전 태그와 `:latest`를 둡니다. 제품 버전, Git 태그, 소스 커밋 SHA, 이미지 digest를 배포 기록에 남깁니다. |
+| 제품 버전 | 첫 정식 출시는 `1.0.0`을 기준으로 하고, 그전에는 승인한 `0.x` 사전 공개 버전을 사용합니다. 호환성이 깨지는 변경은 MAJOR, 호환 기능 추가는 MINOR, 버그와 보안 수정은 PATCH를 올립니다. [CMake 제품 버전](../../CMakeLists.txt)과 Vault, 패키지 버전 일치를 CI에서 확인합니다. |
+| 릴리스 후보 | Git의 `v1.0.0-rc.1`에는 이미지 `:1.0.0-rc.1`을 붙입니다. 후보 수정은 다음 RC 번호로 게시합니다. |
+| `latest` | 정식 출시 전에는 공개를 승인한 검증 이미지를 가리킵니다. 정식 출시 이후에는 마지막으로 게시 검증을 마친 정식 버전과 같은 digest를 가리킵니다. |
 | 외부 이미지 | LibreChat, MongoDB, Node, Debian, uv는 버전과 SHA-256 digest를 고정합니다. Alpine 같은 OS 기반은 빌드할 때 공식 최신 안정판을 확인합니다. 공식 앱이 내장한 OS는 그 앱 이미지의 digest로 고정합니다. |
 | 변경과 복구 | 외부 이미지나 패키지 업데이트는 고정값, 검사 결과, 재기동 결과를 함께 검토합니다. 이전 배포에는 `저장소@sha256:…`를 사용해 같은 이미지를 되찾습니다. |
 
-Gateway 공개 후보는 `docker build --target model-mount -f deploy/gateway/Dockerfile .`로 만듭니다. 배포 기록의 digest를 GitHub Actions의 `Build` 수동 실행에 입력하면 공개 `:latest`를 익명으로 pull하고 digest, 기본 UID, 모델 파일이 없는 레이어를 검사합니다. 이 검증은 Docker Hub 쓰기 자격 증명을 사용하지 않습니다.
+### 정식 이미지를 게시합니다
+
+1. 제품 버전과 공개할 소스 커밋을 확정합니다. 정식 공개 승인 뒤 그 커밋에 Git 태그 `v1.0.0`을 붙입니다. 공개 후보는 `docker build --target model-mount -f deploy/gateway/Dockerfile .`로 만들고, 이미지의 `org.opencontainers.image.version`에 `1.0.0`, `org.opencontainers.image.revision`에 해당 커밋의 전체 SHA를 넣습니다.
+2. Docker Hub에 `:1.0.0`을 먼저 게시합니다. 게시한 버전 태그는 그 digest에 고정합니다. 이미지 내용이 달라지면 새 버전으로 게시합니다. Docker Hub의 선택형 불변 태그를 쓴다면 버전 태그만 잠급니다. [Docker Hub 불변 태그](https://docs.docker.com/docker-hub/repos/manage/hub-images/immutable-tags/)
+3. GitHub Actions의 `Build`를 Git 태그 `v1.0.0`에서 수동 실행합니다. `docker_hub_tag=1.0.0`과 Docker Hub에서 확인한 `docker_hub_digest`를 입력합니다. CI는 익명 pull로 digest, 이미지 버전, 소스 커밋, 기본 UID, 레이어에 모델 파일이 없는지 확인합니다. [Build 워크플로](../../.github/workflows/build.yml)
+4. 검증을 통과한 digest를 `latest`에 붙입니다. 이미지 재빌드 없이 같은 manifest를 가리키도록 아래 명령을 사용합니다. 이어서 `Build`를 `docker_hub_tag=latest`와 같은 digest로 한 번 더 실행합니다. [manifest 태그 추가](https://docs.docker.com/reference/cli/docker/buildx/imagetools/create/)
+
+   ```bash
+   image=pjjpjj111/prompt-airlock
+   digest=sha256:검증을_통과한_digest
+   docker buildx imagetools create --prefer-index=false --tag "$image:latest" "$image@$digest"
+   ```
+
+운영 스택에서 버전이나 digest를 고정하면 검증한 이미지로 재배포할 수 있습니다. 복구할 때는 스택의 Gateway 이미지 참조를 기존 배포 기록의 digest로 교체합니다. 해당 버전과 함께 검증했던 설정을 사용하고, DB와 업로드 볼륨은 같은 저장 위치에 연결합니다.
 
 ## 배포 전 확인
 
@@ -149,7 +164,7 @@ Gateway 공개 후보는 `docker build --target model-mount -f deploy/gateway/Do
 
    합성 요청으로 정상 복원과 정책 차단을 확인합니다. 기관 접근 통제와 암호화 백업을 적용한 뒤 새 볼륨에 복구합니다. 외부 모델 인증과 권한은 승인된 운영 계정과 합성 자료로 시험합니다. [접근 통제](#배포-전-접근-통제), [백업과 복구](#저장-보존-백업과-복구)
 
-공개 레지스트리에 올리려면 모델 재배포 권리, 의존성 고지, 이미지에 비밀값이 없는지 확인합니다. 레지스트리 쓰기 권한이 있는 운영자가 승인된 후보에 `:latest`를 붙여 올립니다. 새 호스트에서 다시 받아 digest와 기동 결과를 대조하면 게시 검수가 끝납니다. [모델 재배포 권리](https://github.com/robinhood0107/PromptAirlock/issues/102), [Docker Hub 게시 절차](https://docs.docker.com/docker-hub/repos/manage/hub-images/push/)
+공개 레지스트리에 올리려면 모델 재배포 권리, 의존성 고지, 이미지에 비밀값이 없는지 확인합니다. 쓰기 권한이 있는 운영자가 승인된 후보를 [정식 이미지 게시 순서](#정식-이미지를-게시합니다)에 따라 올립니다. 새 호스트에서 다시 받아 digest와 기동 결과를 대조하면 게시 검수가 끝납니다. [모델 재배포 권리](https://github.com/robinhood0107/PromptAirlock/issues/102), [Docker Hub 게시 절차](https://docs.docker.com/docker-hub/repos/manage/hub-images/push/)
 
 ## 배포 전 접근 통제
 

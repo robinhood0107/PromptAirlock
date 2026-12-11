@@ -14,6 +14,11 @@ on:
         required: false
         type: string
         default: ''
+      docker_hub_tag:
+        description: Docker Hub tag to verify (latest, a release version, or a release candidate)
+        required: false
+        type: string
+        default: latest
 
 permissions:
   contents: read
@@ -100,23 +105,32 @@ jobs:
     timeout-minutes: 8
     env:
       EXPECTED_DIGEST: ${{ inputs.docker_hub_digest }}
+      IMAGE_TAG: ${{ inputs.docker_hub_tag }}
     steps:
       - name: Pull and verify the published Gateway
         shell: bash
         run: |
           set -euo pipefail
           [[ "$EXPECTED_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          number='(0|[1-9][0-9]*)'
+          [[ "$IMAGE_TAG" == latest || "$IMAGE_TAG" =~ ^$number\.$number\.$number(-rc\.[1-9][0-9]*)?$ ]]
           image="pjjpjj111/prompt-airlock"
+          reference="$image:$IMAGE_TAG"
           export DOCKER_CONFIG="$(mktemp -d)"
-          docker pull --platform linux/amd64 "$image:latest"
-          docker image inspect --format '{{json .RepoDigests}}' "$image:latest" |
+          docker pull --platform linux/amd64 "$reference"
+          docker image inspect --format '{{json .RepoDigests}}' "$reference" |
             jq -e --arg expected "$image@$EXPECTED_DIGEST" 'index($expected) != null'
-          test "$(docker image inspect --format '{{.Config.User}}' "$image:latest")" = '1000:1000'
+          if [[ "$IMAGE_TAG" != latest ]]; then
+            test "$GITHUB_REF" = "refs/tags/v$IMAGE_TAG"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$reference")" = "$IMAGE_TAG"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$reference")" = "$GITHUB_SHA"
+          fi
+          test "$(docker image inspect --format '{{.Config.User}}' "$reference")" = '1000:1000'
           docker run --rm --network none --read-only --cap-drop ALL \
-            --security-opt no-new-privileges:true --entrypoint sh "$image:latest" \
+            --security-opt no-new-privileges:true --entrypoint sh "$reference" \
             -c 'test -x /opt/prompt-airlock/bin/prompt-airlock && test ! -e /opt/prompt-airlock/share/models'
           archive="$RUNNER_TEMP/gateway.tar"
-          docker save --output "$archive" "$image:latest"
+          docker save --output "$archive" "$reference"
           tar -xOf "$archive" manifest.json | jq -er '.[0].Layers[]' > "$RUNNER_TEMP/layers"
           while IFS= read -r layer; do
             tar -xOf "$archive" "$layer" | tar -tf - > "$RUNNER_TEMP/layer-files"
@@ -125,4 +139,4 @@ jobs:
               exit 1
             fi
           done < "$RUNNER_TEMP/layers"
-          printf 'Verified anonymous pull of %s@%s\n' "$image" "$EXPECTED_DIGEST"
+          printf 'Verified anonymous pull of %s at %s\n' "$reference" "$EXPECTED_DIGEST"

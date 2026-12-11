@@ -100,7 +100,7 @@ docker compose -p librechat-local -f compose.yaml -f compose.image.yaml ps
 ### Before deployment
 
 1. Start on a dedicated Linux amd64 host or VM. Keep the app, Gateway, and MongoDB on loopback. Use an approved internal access path for remote users. [Access control](deploy/librechat/README.md#배포-전-접근-통제)
-2. Use `:latest` for Prompt Airlock. Keep LibreChat v0.8.9 and MongoDB 8.0.40 on their Compose digests. Save the deployed Gateway digest and keep the previous image for rollback. The optional LibreChat build uses pinned source, Node, uv, Alpine packages, and the npm lockfile. [Image version rules](deploy/librechat/README.md#이미지-버전-규칙)
+2. Prompt Airlock defaults to `:latest`. Pin a release tag or digest in production and record the deployed digest for rollback. Keep LibreChat v0.8.9 and MongoDB 8.0.40 on their Compose digests. The optional LibreChat build uses pinned source, Node, uv, Alpine packages, and the npm lockfile. [Image version rules](deploy/librechat/README.md#이미지-버전-규칙)
 3. Sign in to Docker and run the commands below for each deployed image. Replace `IMAGE` with the actual local image reference. Store a separate report with each digest.
 
    ```bash

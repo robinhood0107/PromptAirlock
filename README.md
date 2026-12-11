@@ -109,7 +109,7 @@ Prompt Airlock Gateway (C++23) ↔ 문서 추출 프로세스
 ## 배포와 접근 통제
 
 1. 전용 Linux amd64 호스트나 VM에서 [Docker 빠른 실행](#docker-빠른-실행)으로 시작합니다.
-2. Prompt Airlock은 `:latest`를 씁니다. LibreChat, MongoDB와 빌드 입력은 버전을 고정합니다. 내려받은 이미지의 digest 기록과 Docker Scout 검사는 [배포 전 확인](deploy/librechat/README.md#배포-전-확인)에 정리했습니다.
+2. Prompt Airlock의 기본 이미지는 `:latest`이며 운영 스택에서는 정식 버전 태그나 digest를 고정할 수 있습니다. LibreChat, MongoDB와 빌드 입력은 버전을 고정합니다. [이미지 버전 규칙](deploy/librechat/README.md#이미지-버전-규칙)과 [Docker Scout 검사](deploy/librechat/README.md#배포-전-확인)를 참고합니다.
 3. 계정 등록을 닫고 외부망에서 Gateway와 MongoDB에 직접 닿지 않는지 확인합니다. 원격 사용자는 승인된 내부 경로로 앱에 접속합니다. [호스트 배포 전 확인](deploy/librechat/README.md#배포-전-접근-통제)
 
 ## 구성
