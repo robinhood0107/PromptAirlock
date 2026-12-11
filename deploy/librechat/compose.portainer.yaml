@@ -37,7 +37,6 @@ services:
 
   gateway:
     image: pjjpjj111/prompt-airlock:latest
-    pull_policy: always
     restart: unless-stopped
     network_mode: host
     cap_drop: [ALL]
@@ -73,7 +72,6 @@ services:
   # Docker가 새로 만든 볼륨의 최상위 디렉터리만 앱 계정에 넘깁니다.
   gateway-volumes:
     image: pjjpjj111/prompt-airlock:latest
-    pull_policy: always
     user: "0:0"
     network_mode: none
     read_only: true
@@ -101,11 +99,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     depends_on:
       gateway-volumes: {condition: service_completed_successfully}
-    entrypoint: [/bin/sh, -ec]
-    command:
-      - |
-        test -f /assets/mongo-health.sh || { echo 'Gateway setup files are outdated. Pull the Gateway image and redeploy the stack.' >&2; exit 1; }
-        exec /bin/sh /assets/tls.sh /bin/true
+    entrypoint: [/bin/sh, /assets/tls.sh]
+    command: [/bin/true]
     volumes:
       - portainer_assets:/assets:ro
       - "${PA_DATA_ROOT:-gateway_input}${PA_DATA_ROOT:+/gateway-input}:/seed"

@@ -6,8 +6,6 @@ Linux amd64 NAS의 Portainer에서 Docker Standalone 환경을 사용합니다. 
 
 x86-64 NAS에서 AVX가 없다면 `PA_MONGO_IMAGE=mongo:4.4.30`을 지정하고 새 스택 이름과 빈 저장 위치를 사용합니다. 4.4의 첫 실행에서 기존 MongoDB 데이터가 감지되면 기동을 중단합니다. MongoDB 4.4는 지원이 끝났으므로 접근을 제한한 호환 환경에 사용합니다. [MongoDB 지원 일정](https://www.mongodb.com/legal/support-policy/legacy)
 
-`gateway-tls`에서 `Gateway setup files are outdated`가 나오면 스택 편집기에서 `Re-pull image`를 켜고 갱신합니다. 초기화 컨테이너가 새 Gateway 이미지에서 설치 파일을 다시 복사합니다.
-
 ## 1. 저장 위치를 정합니다
 
 `PA_DATA_ROOT`를 비워 두면 Docker가 현재 스택 이름으로 저장 볼륨을 자동 생성합니다. 계정·대화·첨부·탐지 모델·Gateway 설정과 감사 로그는 볼륨을 삭제하기 전까지 보존됩니다. 같은 스택 이름을 사용하면 컨테이너를 다시 만들어도 기존 볼륨을 연결합니다. `PA_FETCH_MODELS=true`로 첫 실행에 탐지 모델을 준비합니다.
