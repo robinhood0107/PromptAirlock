@@ -325,6 +325,9 @@ std::optional<pc::ByteSpan> name_span(const detect::DetectionView& view, std::ui
         }
     }
     if (!person && !span.last_word_start()) {
+        if (span.size() == 2 && span.ends_with(U"공단")) {
+            return std::nullopt;  // 기관 유형만 남은 말은 기관 고유명이 아니다.
+        }
         std::u32string word;
         for (auto i = span.first(); i <= span.last(); ++i) {
             word.push_back(span.at(i));

@@ -29,9 +29,9 @@ struct Outcome {
     std::vector<std::string> sent;
 };
 
-Outcome run(std::string_view user_text) {
+Outcome run(std::string_view user_text, std::span<const std::string_view> internal_terms = {}) {
     Outcome outcome{{}, 0, {}};
-    const auto detectors = *pd::Detectors::make({});
+    const auto detectors = *pd::Detectors::make(internal_terms);
     std::vector<pc::SensitiveText> parts;
     parts.push_back(pc::SensitiveText::copy_of(user_text));
     pc::PromptDocumentBuilder builder;
@@ -109,6 +109,16 @@ TEST(DetectPipeline, TokenizedValuesLeaveNoOriginalInRequest) {
         EXPECT_EQ(outcome.sent[0].find(original), std::string::npos) << original;
     }
     EXPECT_EQ(pc::scan_tokens(outcome.sent[0]).size(), 3U);
+}
+
+TEST(DetectPipeline, ExplicitInternalTermStillProtectsPublicCorporationLabel) {
+    const std::string_view terms[] = {"공단"};
+    const auto outcome = run("[공단] 납품 현황을 확인합니다.", terms);
+    ASSERT_TRUE(outcome.result);
+    ASSERT_EQ(outcome.provider_calls, 1);
+    ASSERT_EQ(outcome.sent.size(), 1U);
+    EXPECT_EQ(outcome.sent[0].find("공단"), std::string::npos);
+    EXPECT_EQ(pc::scan_tokens(outcome.sent[0]).size(), 1U);
 }
 
 TEST(DetectPipeline, EncodedValuesNeverReachProvider) {

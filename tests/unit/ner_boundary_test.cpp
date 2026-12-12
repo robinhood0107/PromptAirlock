@@ -105,3 +105,10 @@ TEST(NerBoundary, NeverCutsBelowTwoCharactersOrIntoOrganizationNames) {
     EXPECT_EQ(trimmed("가온연구원이 발표했다.", "가온연구원", org), "가온연구원");  // 기관명 끝 '연구원' 은 직함이 아니다
     EXPECT_EQ(trimmed("가온팀이 이겼다.", "가온팀", org), "가온팀");        // 띄어 쓴 부서명만 뗀다
 }
+
+TEST(NerBoundary, PublicCorporationTypeAloneIsNotAnOrganizationName) {
+    EXPECT_EQ(trimmed("[공단] 납품 확인 요청", "공단", org), "<none>");
+    EXPECT_EQ(trimmed("공단에서 회신을 받았습니다.", "공단에서", org), "<none>");
+    EXPECT_EQ(trimmed("[한빛공단] 납품 확인 요청", "공단", org), "한빛공단");
+    EXPECT_EQ(trimmed("한빛 공단에 확인했습니다.", "한빛 공단", org), "한빛 공단");
+}
