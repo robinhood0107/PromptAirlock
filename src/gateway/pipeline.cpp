@@ -463,7 +463,8 @@ std::expected<Pipeline::Outbound, JsonResponse> Pipeline::prepare(AcceptedReques
     if (stop.stop_requested()) {
         return std::unexpected(trace.fail(EntryError::Cancelled));  // 보내지 않을 본문은 외부 전송 이력에 남기지 않는다
     }
-    auto body = provider_request_body(*provider_request, broker_chat ? parsed->broker_route : model_alias_, protocol_);
+    auto body = provider_request_body(*provider_request, broker_chat ? parsed->broker_route : model_alias_,
+                                      protocol_, pseudonymized);
     if (!body) return std::unexpected(trace.fail(EntryError::BadRequest));
     Outbound outbound{std::move(*scope), std::move(*body), pseudonymized,
                       provider_request->params().max_output_tokens()};
