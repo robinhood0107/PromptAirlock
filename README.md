@@ -26,44 +26,45 @@
 
 ## 빠른 시작
 
+### Linux에서 Docker로 실행
+
+Linux amd64에서 Docker Engine과 Compose 2.24.2 이상을 사용합니다. 아래 단일 YAML은 LibreChat, MongoDB와 Docker Hub의 Prompt Airlock `latest`를 실행합니다. [Compose YAML](https://raw.githubusercontent.com/robinhood0107/PromptAirlock/main/deploy/librechat/compose.portainer.yaml) | [환경변수 샘플](deploy/librechat/portainer.env.example)
+
+1. 처음 설치할 때 Compose와 환경변수 샘플을 받습니다. 기존 설치는 사용 중인 디렉터리와 `.env`를 유지합니다.
+
+   ```bash
+   mkdir -p prompt-airlock
+   cd prompt-airlock
+   umask 077
+   base=https://raw.githubusercontent.com/robinhood0107/PromptAirlock/main/deploy/librechat
+   curl -fsSL "$base/compose.portainer.yaml" -o compose.yaml
+   if [ ! -e .env ]; then curl -fsSL "$base/portainer.env.example" -o .env; fi
+   chmod 600 .env
+   ```
+
+2. `.env`에 제공자 URL, 모델 ID, 인증값을 넣습니다. Vertex 서비스 계정 예시에서는 `PROJECT_ID`와 `MODEL_ID`를 바꾸고 `PA_VERTEX_JSON`을 채웁니다. CLI에서 입력할 때는 JSON을 한 줄로 만들고 전체를 작은따옴표로 감쌉니다. API 키를 쓰려면 URL, 모델, 규격을 제공자에 맞추고 `PA_PROVIDER_API_KEY`를 사용합니다. 새 설치의 첫 가입에만 `ALLOW_REGISTRATION=true`를 둡니다. [변수별 입력값과 자격 설정](deploy/librechat/portainer-nas.md#2-portainer에-스택을-등록합니다)
+
+   `PA_DATA_ROOT`를 비우면 Docker 볼륨에 계정과 대화를 저장합니다. 웹 포트 기본값은 `3080`이고, `PA_WEB_BIND_IP`를 비우면 서버의 `127.0.0.1`에서만 접속할 수 있습니다. 외부 제공자를 연결할 때는 합성 질문으로 먼저 확인합니다.
+
+3. 구성을 확인하고 실행합니다.
+
+   ```bash
+   docker compose config --quiet
+   docker compose up -d
+   docker compose ps
+   ```
+
+   기본 설정은 `http://127.0.0.1:3080`에서 열립니다. 첫 계정을 만든 뒤 `.env`에서 `ALLOW_REGISTRATION=false`로 바꾸고 `docker compose up -d`를 실행합니다.
+
 ### NAS에서 Portainer로 실행
 
-Docker Standalone과 Compose 2.24.2 이상이 필요합니다.
+기존 스택에서는 Editor에 같은 [Raw YAML](https://raw.githubusercontent.com/robinhood0107/PromptAirlock/main/deploy/librechat/compose.portainer.yaml)을 붙여넣고 이름, 저장 경로와 환경변수를 유지합니다. 새 스택은 `Add stack → Web editor`에서 등록합니다. [Portainer 설치 순서](deploy/librechat/portainer-nas.md)
 
-1. 기존 스택의 Editor에서 아래 Raw 파일을 열어 YAML 전체를 붙여넣습니다. 처음 설치하면 `Add stack → Web editor`를 사용합니다. [Compose Raw 파일](https://raw.githubusercontent.com/robinhood0107/PromptAirlock/main/deploy/librechat/compose.portainer.yaml)
-2. 기존 스택은 이름과 저장 경로, 모델 자격을 유지합니다. 처음 설치하면 제공자 주소와 모델, API 키 또는 Vertex 서비스 계정 JSON을 입력합니다. [환경변수와 첫 계정 설정](deploy/librechat/portainer-nas.md)
-3. 스택을 배포합니다. Gateway가 `healthy`로 바뀌면 LibreChat에 로그인해 합성 질문을 한 건 보냅니다. 다음 배포에서도 Gateway는 Docker Hub의 `latest`를 다시 받습니다.
+### 게이트웨이 설정을 YAML로 관리
 
-### Docker 빠른 실행
+[게이트웨이 설정 예제](deploy/librechat/gateway.settings.example.yaml)를 `gateway.settings.yaml`로 복사합니다. `x-prompt-airlock.provider`에 제공자 URL, 모델 ID와 호출 규격을 적고, `internal_terms`와 `origins`에서 보호어와 출처 등급을 정합니다. 인증값은 예제의 `credential_file`이 가리키는 파일에 둡니다.
 
-1. 설정을 준비합니다
-
-   Linux amd64 서버에 Docker Engine과 Compose v2가 필요합니다. `.env`, Gateway 설정, 인증서와 출처 토큰을 준비합니다. 첫 계정을 만들 때만 `ALLOW_REGISTRATION=true`를 사용합니다. [설정 파일 만드는 법](deploy/librechat/README.md#로컬-시작)
-2. 빌드하고 실행합니다
-
-   [Ubuntu 빌드](#ubuntu-linux-또는-wsl)가 끝나면 저장소 루트에서 아래 명령을 실행합니다. 승인된 이미지가 이미 있다면 [레지스트리에서 받아 실행하는 방법](deploy/librechat/README.md#고정-이미지로-실행)으로 넘어갑니다.
-
-   ```bash
-   build="$HOME/.cache/prompt-airlock/main/linux-gcc14"
-   bash deploy/native/linux/package.sh "$build" "$PWD/deploy/gateway/dist"
-   cd deploy/librechat
-   docker compose -p librechat-local config --quiet
-   docker compose -p librechat-local build gateway
-   docker compose -p librechat-local pull api mongodb
-   docker compose -p librechat-local up --pull never -d
-   docker compose -p librechat-local ps
-   ```
-
-3. 첫 계정을 만듭니다
-
-   서버에서 `http://127.0.0.1:3080`을 엽니다. 다른 PC에서는 `ssh -N -L 3080:127.0.0.1:3080 사용자@서버주소`를 실행한 뒤 같은 주소를 엽니다. 계정을 만든 다음 `.env`의 `ALLOW_REGISTRATION`을 `false`로 바꾸고 아래 명령으로 앱을 다시 시작합니다. 로그인한 뒤 중앙 모델에 합성 질문을 보냅니다.
-
-   ```bash
-   docker compose -p librechat-local up --no-deps --force-recreate --pull never -d api
-   ```
-
-
-종료는 `docker compose -p librechat-local down`으로 합니다. 텍스트 PDF를 지원하려면 [PDFium 패키지](tools/pdfium/README.md)를 빌드에 연결합니다.
+`deploy/librechat/`에서 `node render-gateway-config.mjs`로 설정을 만든 뒤, 아래 절차대로 기본 Compose에 운영 YAML을 함께 적용합니다. [운영 YAML 적용법](deploy/librechat/README.md#yaml로-게이트웨이-설정-관리) | [Docker 시연 안내](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/docker-demo.md)
 
 ## 시스템 구조
 
@@ -165,13 +166,11 @@ CTest 실패가 0건이면 `$HOME/.cache/prompt-airlock/main/linux-gcc14/apps/pr
 
 | 자료 | 열기 |
 |---|---|
-| 사전보고서 | [LaTeX 보고서 PDF](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.pdf), [요약](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.md) |
+| 사전보고서 | [LaTeX 보고서 PDF](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.pdf) |
 | 월별 진행보고 | [9월 진행과 10월 계획](https://robinhood0107.github.io/prompt-airlock-webslide/2026-10/) |
-| 중간 보고 | [슬라이드](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/), [대본](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/script.md), [영상과 화면 ZIP](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/media/presentation-offline.zip) |
-| 기말 보고 | [슬라이드](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/), [대본](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/script.md), [영상과 화면 ZIP](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing-offline.zip) |
-| 합성 문서 시연 | [발표에서 보기](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/#documents), [MP4](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing.mp4), [WebM](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing.webm), [Docker 시연 안내](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/docker-demo.md) |
-
-사전보고서는 정책 문서 2건, 연구·평가 논문 6건, 공식 구현 문서 2건을 비교했습니다. 발표에 사용한 그림과 재현 자료는 [산출물 저장소](https://github.com/robinhood0107/prompt-airlock-webslide)에 있습니다.
+| 중간 보고 | [슬라이드](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/) |
+| 기말 보고 | [슬라이드](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/) |
+| 합성 문서 시연 | [발표에서 보기](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/#documents) |
 
 ## 라이선스
 
