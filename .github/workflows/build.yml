@@ -7,6 +7,8 @@ on:
     branches: [main]
   push:
     branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       docker_hub_digest:
@@ -25,7 +27,7 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'release' }}
 
 jobs:
   repository-contracts:
@@ -49,12 +51,18 @@ jobs:
         run: node .github/scripts/check-repo-contracts.mjs
       - name: Test approval and repository contracts
         run: node --test .github/scripts/check-repo-contracts.test.mjs examples/approval-contract.test.mjs examples/publish-model-routes.test.mjs examples/prepare-model-gateway.test.mjs examples/rotate-provider-credential.test.mjs examples/librechat/model-routes.test.cjs examples/librechat/personal-provider.test.cjs
+      - name: Test version publication and promotion
+        run: bash .github/scripts/publish-gateway-image.test.sh
       - name: Test the Open WebUI adapter
         run: python -B -m unittest discover -s examples/open-webui -q
 
   linux-gcc14:
     if: github.event_name != 'workflow_dispatch' || inputs.docker_hub_digest == ''
+    needs: repository-contracts
     runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.event_name == 'release' && 'docker-hub-stable-publication' || format('linux-gcc14-{0}', github.run_id) }}
+      queue: max
     # protobuf 처럼 큰 의존성을 처음 빌드할 때를 위한 여유. 캐시가 차면 수 분 안에 끝난다.
     timeout-minutes: 60
     steps:
@@ -95,9 +103,57 @@ jobs:
           path: _deps
           key: deps-ubuntu-24.04-${{ hashFiles('cmake/OnnxRuntime.cmake', 'cmake/DownloadVerified.cmake', 'cmake/NerModel.cmake') }}
 
+      - name: Verify release inputs
+        if: github.event_name == 'release' && !github.event.release.prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          number='(0|[1-9][0-9]*)'
+          [[ "$GITHUB_REF" =~ ^refs/tags/v$number\.$number\.$number$ ]]
+          version=${GITHUB_REF_NAME#v}
+          test "$(node .github/scripts/check-repo-contracts.mjs | sed -n 's/^version=//p')" = "$version"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+            git fetch --no-tags --unshallow origin '+refs/heads/main:refs/remotes/origin/main'
+          else
+            git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          archive=prompt-airlock-pdfium-linux-amd64.tar.gz
+          gh release download v1.0.0 --repo "$GITHUB_REPOSITORY" --pattern "$archive" --dir "$RUNNER_TEMP"
+          printf '%s  %s\n' 65b4e04f38b6a743373ca8160ee3bf21484e0e5f9083dcd4bfc70824311be635 "$RUNNER_TEMP/$archive" | sha256sum --strict --check
+          mkdir -m 700 "$RUNNER_TEMP/pdfium"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/pdfium" --no-same-owner
+          (cd "$RUNNER_TEMP/pdfium" && sha256sum --strict --check --status SHA256SUMS)
+          printf 'PA_RELEASE_VERSION=%s\nPA_RELEASE_PDFIUM=%s\n' "$version" "$RUNNER_TEMP/pdfium" >> "$GITHUB_ENV"
+          tools/wsl-dev.sh cmake --preset linux-gcc14 -DPA_PDFIUM_DIR="$RUNNER_TEMP/pdfium"
+
       - name: Configure, build and test
         shell: bash
         run: tools/wsl-dev.sh cmake --workflow --preset linux-gcc14
+
+      - name: Package and verify the release image
+        if: github.event_name == 'release' && !github.event.release.prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash deploy/native/linux/package.sh "$HOME/.cache/prompt-airlock/main/linux-gcc14" deploy/gateway/dist "$PA_RELEASE_PDFIUM"
+          docker build --platform linux/amd64 --target model-mount -f deploy/gateway/Dockerfile \
+            --label "org.opencontainers.image.version=$PA_RELEASE_VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "io.prompt-airlock.gateway.revision=$GITHUB_SHA" \
+            --tag "prompt-airlock-release:$PA_RELEASE_VERSION" .
+          bash tools/verify-gateway-image.sh "prompt-airlock-release:$PA_RELEASE_VERSION" "$PA_RELEASE_VERSION" "$GITHUB_SHA"
+
+      - name: Publish version and advance latest
+        if: github.event_name == 'release' && !github.event.release.prerelease
+        shell: bash
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: bash tools/publish-gateway-image.sh "$PA_RELEASE_VERSION" "$GITHUB_SHA" "prompt-airlock-release:$PA_RELEASE_VERSION"
 
   docker-hub-pull:
     if: github.event_name == 'workflow_dispatch' && inputs.docker_hub_digest != ''
@@ -107,6 +163,10 @@ jobs:
       EXPECTED_DIGEST: ${{ inputs.docker_hub_digest }}
       IMAGE_TAG: ${{ inputs.docker_hub_tag }}
     steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
       - name: Pull and verify the published Gateway
         shell: bash
         run: |
@@ -122,21 +182,8 @@ jobs:
             jq -e --arg expected "$image@$EXPECTED_DIGEST" 'index($expected) != null'
           if [[ "$IMAGE_TAG" != latest ]]; then
             test "$GITHUB_REF" = "refs/tags/v$IMAGE_TAG"
-            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$reference")" = "$IMAGE_TAG"
-            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$reference")" = "$GITHUB_SHA"
+            bash tools/verify-gateway-image.sh "$reference" "$IMAGE_TAG" "$GITHUB_SHA"
+          else
+            bash tools/verify-gateway-image.sh "$reference"
           fi
-          test "$(docker image inspect --format '{{.Config.User}}' "$reference")" = '1000:1000'
-          docker run --rm --network none --read-only --cap-drop ALL \
-            --security-opt no-new-privileges:true --entrypoint sh "$reference" \
-            -c 'test -x /opt/prompt-airlock/bin/prompt-airlock && test ! -e /opt/prompt-airlock/share/models'
-          archive="$RUNNER_TEMP/gateway.tar"
-          docker save --output "$archive" "$reference"
-          tar -xOf "$archive" manifest.json | jq -er '.[0].Layers[]' > "$RUNNER_TEMP/layers"
-          while IFS= read -r layer; do
-            tar -xOf "$archive" "$layer" | tar -tf - > "$RUNNER_TEMP/layer-files"
-            if grep -Eq '(^|/)opt/prompt-airlock/share/models(/|$)|\.onnx$' "$RUNNER_TEMP/layer-files"; then
-              echo 'A model file was found in an image layer.' >&2
-              exit 1
-            fi
-          done < "$RUNNER_TEMP/layers"
           printf 'Verified anonymous pull of %s at %s\n' "$reference" "$EXPECTED_DIGEST"

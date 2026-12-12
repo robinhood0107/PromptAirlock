@@ -42,7 +42,7 @@ services:
       - "${PA_DATA_ROOT:-mongodb_data}${PA_DATA_ROOT:+/mongo}:/data/db"
 
   gateway:
-    image: pjjpjj111/prompt-airlock:latest
+    image: pjjpjj111/prompt-airlock:${PA_GATEWAY_VERSION:-latest}
     restart: unless-stopped
     dns: "${PA_DNS_SERVER:-}"
     cap_drop: [ALL]
@@ -77,7 +77,7 @@ services:
 
   # 앱 계정에는 지정된 저장 경로의 최상위 디렉터리만 넘깁니다.
   gateway-volumes:
-    image: pjjpjj111/prompt-airlock:latest
+    image: pjjpjj111/prompt-airlock:${PA_GATEWAY_VERSION:-latest}
     user: "0:0"
     read_only: true
     cap_drop: [ALL]

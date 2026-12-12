@@ -344,6 +344,12 @@ test('push audit checks only commits that are not on main', async () => {
   assert.deepEqual(fixture.writes, []);
 });
 
+test('release audit checks the release name as a version tag', async () => {
+  const options = { ...fixtureApi(), repository, pattern, head: sha };
+  assert.deepEqual(await auditPush({ ...options, tag: 'v1.0.0' }), { commits: 1, files: 1 });
+  await assert.rejects(auditPush({ ...options, tag: 'latest' }), /Tag naming policy violation/);
+});
+
 test('repository audit sweeps everything and never posts statuses', async () => {
   const fixture = fixtureApi();
   assert.deepEqual(await runAudit({ ...fixture, repository, pattern }), { commits: 1, files: 1 });

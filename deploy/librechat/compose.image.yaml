@@ -1,7 +1,7 @@
 services:
   gateway:
     build: !reset null
-    image: ${PA_GATEWAY_IMAGE_REPO:-pjjpjj111/prompt-airlock}:latest
+    image: ${PA_GATEWAY_IMAGE_REPO:-pjjpjj111/prompt-airlock}:${PA_GATEWAY_VERSION:-latest}
     volumes:
       - type: bind
         source: ${PA_GATEWAY_MODEL_DIR:?set the approved model directory}

@@ -85,18 +85,16 @@ docker compose --project-name librechat-local down
 
 ## 고정 이미지로 실행
 
-[compose.image.yaml](compose.image.yaml)은 Docker Hub의 `pjjpjj111/prompt-airlock:latest`를 받습니다. 이 Gateway 이미지의 탐지 모델은 호스트 폴더에서 읽기 전용으로 연결합니다. LibreChat과 MongoDB는 [compose.yaml](compose.yaml)에 적힌 버전과 digest를 그대로 받습니다.
-
-현재 Gateway는 제품 버전 `0.1.0`, 플랫폼 `linux/amd64`입니다. 게시 digest는 `sha256:9b388ac9aa8ac64e25acf697283d9149773e90d96f093eb674bed1bf7744e8a3`입니다.
+[compose.image.yaml](compose.image.yaml)은 Docker Hub에서 `linux/amd64` Gateway 이미지를 받습니다. 기본 태그는 `latest`입니다. 운영에서는 `.env`의 `PA_GATEWAY_VERSION`에 검수한 정식 버전을 지정합니다. 탐지 모델은 호스트 폴더에서 읽기 전용으로 연결하며, LibreChat과 MongoDB는 [compose.yaml](compose.yaml)에 적힌 버전과 digest를 사용합니다.
 
 1. 호스트에서 [로컬 시작](#로컬-시작)의 `.env`, 출처 토큰, 인증서와 Gateway 설정을 준비합니다. 첫 계정을 만드는 동안만 `ALLOW_REGISTRATION=true`로 설정합니다. `PA_GATEWAY_MODEL_DIR`에는 검증된 Linux 설치 묶음의 `share/models` 폴더 절대 경로를 적습니다. 이 폴더 안의 `ner/`에 `model.onnx`, `config.json`, `tokenizer.json`이 있어야 합니다.
-2. `deploy/librechat/`에서 Compose 설정을 확인하고 이미지를 받습니다. 기동 전에 `latest`의 digest를 확인하고 이전 이미지를 복구용으로 보관합니다.
+2. `deploy/librechat/`에서 Compose 설정을 확인하고 이미지를 받습니다. 기동 전에 선택한 태그의 digest를 확인하고 이전 이미지를 복구용으로 보관합니다.
 
 ```bash
 compose=(docker compose -p librechat-local -f compose.yaml -f compose.image.yaml)
 "${compose[@]}" config --quiet
 "${compose[@]}" pull
-docker image inspect pjjpjj111/prompt-airlock:latest --format '{{json .RepoDigests}}'
+"${compose[@]}" images gateway
 ```
 
 다른 레지스트리를 쓸 때는 `PA_GATEWAY_IMAGE_REPO`에 저장소 이름을 태그 없이 적고 마지막 명령의 저장소도 맞춥니다. YAML 설정을 쓴다면 먼저 `node render-gateway-config.mjs`를 실행하고 `compose` 배열 끝에 `-f gateway.settings.yaml`을 추가합니다.
@@ -125,23 +123,16 @@ docker image inspect pjjpjj111/prompt-airlock:latest --format '{{json .RepoDiges
 |---|---|
 | Prompt Airlock Gateway | Docker Hub에 `:1.0.0` 같은 버전 태그와 `:latest`를 둡니다. 제품 버전, Git 태그, 소스 커밋 SHA, 이미지 digest를 배포 기록에 남깁니다. |
 | 제품 버전 | 첫 정식 출시는 `1.0.0`을 기준으로 하고, 그전에는 승인한 `0.x` 사전 공개 버전을 사용합니다. 호환성이 깨지는 변경은 MAJOR, 호환 기능 추가는 MINOR, 버그와 보안 수정은 PATCH를 올립니다. [CMake 제품 버전](../../CMakeLists.txt)과 Vault, 패키지 버전 일치를 CI에서 확인합니다. |
-| 릴리스 후보 | Git의 `v1.0.0-rc.1`에는 이미지 `:1.0.0-rc.1`을 붙입니다. 후보 수정은 다음 RC 번호로 게시합니다. |
-| `latest` | 정식 출시 전에는 공개를 승인한 검증 이미지를 가리킵니다. 정식 출시 이후에는 마지막으로 게시 검증을 마친 정식 버전과 같은 digest를 가리킵니다. |
+| 릴리스 후보 | 릴리스 미리보기와 PR은 테스트만 합니다. 공유 Docker Hub의 정식 태그와 `latest`는 정식 릴리스에서 게시합니다. |
+| `latest` | 게시 후 검증을 마친 정식 버전 중 가장 높은 SemVer와 같은 digest를 가리킵니다. 먼저 출시한 버전의 작업이 늦게 끝나거나 다시 실행돼도 `latest`를 낮추지 않습니다. |
 | 외부 이미지 | LibreChat, MongoDB, Node, Debian, uv는 버전과 SHA-256 digest를 고정합니다. Alpine 같은 OS 기반은 빌드할 때 공식 최신 안정판을 확인합니다. 공식 앱이 내장한 OS는 그 앱 이미지의 digest로 고정합니다. |
 | 변경과 복구 | 외부 이미지나 패키지 업데이트는 고정값, 검사 결과, 재기동 결과를 함께 검토합니다. 이전 배포에는 `저장소@sha256:…`를 사용해 같은 이미지를 되찾습니다. |
 
 ### 정식 이미지를 게시합니다
 
-1. 제품 버전과 공개할 소스 커밋을 확정합니다. 정식 공개 승인 뒤 그 커밋에 Git 태그 `v1.0.0`을 붙입니다. 공개 후보는 `docker build --target model-mount -f deploy/gateway/Dockerfile .`로 만들고, 이미지의 `org.opencontainers.image.version`에 `1.0.0`, `org.opencontainers.image.revision`에 해당 커밋의 전체 SHA를 넣습니다.
-2. Docker Hub에 `:1.0.0`을 먼저 게시합니다. 게시한 버전 태그는 그 digest에 고정합니다. 이미지 내용이 달라지면 새 버전으로 게시합니다. Docker Hub의 선택형 불변 태그를 쓴다면 버전 태그만 잠급니다. [Docker Hub 불변 태그](https://docs.docker.com/docker-hub/repos/manage/hub-images/immutable-tags/)
-3. GitHub Actions의 `Build`를 Git 태그 `v1.0.0`에서 수동 실행합니다. `docker_hub_tag=1.0.0`과 Docker Hub에서 확인한 `docker_hub_digest`를 입력합니다. CI는 익명 pull로 digest, 이미지 버전, 소스 커밋, 기본 UID, 레이어에 모델 파일이 없는지 확인합니다. [Build 워크플로](../../.github/workflows/build.yml)
-4. 검증을 통과한 digest를 `latest`에 붙입니다. 이미지 재빌드 없이 같은 manifest를 가리키도록 아래 명령을 사용합니다. 이어서 `Build`를 `docker_hub_tag=latest`와 같은 digest로 한 번 더 실행합니다. [manifest 태그 추가](https://docs.docker.com/reference/cli/docker/buildx/imagetools/create/)
-
-   ```bash
-   image=pjjpjj111/prompt-airlock
-   digest=sha256:검증을_통과한_digest
-   docker buildx imagetools create --prefer-index=false --tag "$image:latest" "$image@$digest"
-   ```
+1. 제품 버전을 CMake, Vault, Cargo 잠금 파일과 패키지 정보에 함께 반영합니다. 검수를 마친 `main` 커밋에 `v1.0.0` 같은 태그를 붙이고 승인한 GitHub 정식 릴리스를 발행합니다. 첫 릴리스에는 CMake에서 사용하는 PDFium 라이브러리와 고지를 묶은 `prompt-airlock-pdfium-linux-amd64.tar.gz`를 첨부합니다. 이후 같은 라이브러리를 사용하는 동안 CI는 첫 릴리스의 자산을 해시로 대조해 재사용합니다. PDFium을 바꿀 때는 새 자산과 워크플로의 URL 기준 버전 및 해시를 함께 바꿉니다.
+2. [Build 워크플로](../../.github/workflows/build.yml)가 정식 릴리스의 버전과 `main` 이력을 대조하고 테스트, 빌드, 이미지 검사를 실행합니다. CI만 게시 계정의 `DOCKERHUB_TOKEN`으로 정식 이미지를 올립니다. 게시한 버전 태그는 그대로 둡니다. Docker Hub 불변 태그를 사용한다면 `latest`를 빼고 숫자 버전 태그만 고정합니다. [Docker Hub 불변 태그](https://docs.docker.com/docker-hub/repos/manage/hub-images/immutable-tags/)
+3. CI는 게시한 버전을 익명으로 당겨 digest, 버전, 소스 SHA, UID와 모델 파일 제외 여부를 검증합니다. 게시 작업은 순서대로 실행되고, `latest`보다 높은 정식 버전이 검증을 통과했을 때만 그 이미지와 동일한 digest로 `latest`를 갱신합니다. 중간에 실패하면 같은 워크플로를 다시 실행할 수 있습니다. 이미 있는 버전은 다시 게시하지 않고 같은 소스인지 확인합니다. [동일 digest의 태그 추가](https://docs.docker.com/reference/cli/docker/buildx/imagetools/create/)
 
 운영 스택에서 버전이나 digest를 고정하면 검증한 이미지로 재배포할 수 있습니다. 복구할 때는 스택의 Gateway 이미지 참조를 기존 배포 기록의 digest로 교체합니다. 해당 버전과 함께 검증했던 설정을 사용하고, DB와 업로드 볼륨은 같은 저장 위치에 연결합니다.
 

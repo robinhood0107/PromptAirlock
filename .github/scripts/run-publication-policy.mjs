@@ -198,11 +198,12 @@ export function auditEvent({ pattern, event }) {
 }
 
 // 브랜치 push: main 에 없는 커밋(main 에 push 되면 그 커밋 자체)과 브랜치 이름만 본다. PR status 는 PR 이벤트가 정한다.
-export async function auditPush({ api, repository, pattern, head, branch }) {
+export async function auditPush({ api, repository, pattern, head, branch, tag }) {
   const root = repositoryRoot(repository);
   if (!shaPattern.test(head)) throw new Error('Invalid history identifier.');
   const policy = createPolicy(pattern);
   if (typeof branch === 'string') policy.inspectBranch(branch);
+  if (typeof tag === 'string') policy.inspectTag(tag);
   const inspector = makeInspector(api, root, policy);
   const compare = await api(`${root}/compare/main...${head}`);
   const commits = Array.isArray(compare.commits) ? compare.commits : [];
@@ -276,8 +277,9 @@ async function main() {
     return console.log('Issue audit passed.');
   }
   if (name === 'workflow_run') {
+    const run = event.workflow_run;
     const result = await auditPush({ ...common, api: makeApi(process.env.GH_TOKEN),
-      head: event.workflow_run?.head_sha, branch: event.workflow_run?.head_branch });
+      head: run?.head_sha, ...(run?.event === 'release' ? { tag: run.head_branch } : { branch: run?.head_branch }) });
     return console.log(`Push audit passed: ${result.commits} commits, ${result.files} text files.`);
   }
   // schedule, workflow_dispatch: 저장소 전체 점검 뒤 열린 PR 마다 status 를 다시 정한다(막힌 status 복구).

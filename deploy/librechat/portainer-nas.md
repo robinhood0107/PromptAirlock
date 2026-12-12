@@ -4,7 +4,7 @@ Linux amd64 NAS의 Portainer에서 Docker Standalone 환경을 사용합니다. 
 
 배포 이미지는 `mongo:8.0.40`, `librechat/librechat:v0.8.9`, `pjjpjj111/prompt-airlock:latest` 세 종류입니다. 스크립트와 기본 설정은 Prompt Airlock 이미지가 제공합니다. 처음 설치하거나 이전 배포에서 올릴 때는 Portainer에서 최신 Gateway 이미지를 다시 받습니다.
 
-정식 이미지를 고정해 쓰려면 Compose의 `gateway`와 `gateway-volumes`에 같은 버전 태그를 지정합니다. 예를 들어 첫 정식 출시 뒤에는 두 이미지 참조에 `pjjpjj111/prompt-airlock:1.0.0`을 넣을 수 있습니다. 배포 전 이미지의 digest를 기록하면 두 참조를 이전 digest로 바꿔 복구할 수 있습니다. [이미지 버전 규칙](README.md#이미지-버전-규칙)
+NAS에서 정식 이미지를 고정하려면 기존 스택의 환경변수에 `PA_GATEWAY_VERSION=1.0.0`처럼 게시된 버전을 지정합니다. `gateway`와 `gateway-volumes`가 같은 버전을 사용합니다. 스택 이름과 데이터 경로를 유지한 채 `Update the stack`을 실행합니다. 복구할 때는 이 변수에 이전 정식 버전을 넣습니다. `latest`는 검증을 마친 정식 버전 중 가장 높은 버전을 따라갑니다. [이미지 버전 규칙](README.md#이미지-버전-규칙)
 
 x86-64 NAS에서 AVX가 없다면 `PA_MONGO_IMAGE=mongo:4.4.30`을 지정하고 새 스택 이름과 빈 저장 위치를 사용합니다. 4.4의 첫 실행에서 기존 MongoDB 데이터가 감지되면 기동을 중단합니다. MongoDB 4.4는 지원이 끝났으므로 접근을 제한한 호환 환경에 사용합니다. [MongoDB 지원 일정](https://www.mongodb.com/legal/support-policy/legacy)
 
