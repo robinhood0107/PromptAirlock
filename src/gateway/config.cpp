@@ -241,7 +241,7 @@ Result parse_provider(const json& root, const std::filesystem::path& base, Provi
     const json& o = **node;
     if (auto r = only_keys(o, {"url", "credential_file", "trust_file", "model", "credential_rotation_origin", "protocol",
                                "credential_mode", "api_version_header_name", "api_version_header_value", "cli",
-                               "rate_limit_retries"}, at);
+                               "rate_limit_retries", "personal_broker"}, at);
         !r) {
         return r;
     }
@@ -266,7 +266,13 @@ Result parse_provider(const json& root, const std::filesystem::path& base, Provi
             return fail(ConfigProblem::InvalidValue, "provider.protocol");
         }
     }
+    if (o.contains("personal_broker")) {
+        auto enabled = member(o, "personal_broker", at, json::value_t::boolean);
+        if (!enabled) return std::unexpected(enabled.error());
+        out.personal_broker = (*enabled)->get<bool>();
+    }
     if (out.protocol == ProviderProtocol::LocalCliText) {
+        if (out.personal_broker) return fail(ConfigProblem::InvalidValue, "provider.personal_broker");
         if (o.contains("rate_limit_retries")) return fail(ConfigProblem::InvalidValue, "provider.rate_limit_retries");
         if (o.contains("url") || o.contains("credential_file") || o.contains("trust_file") ||
             o.contains("credential_rotation_origin") || o.contains("credential_mode") ||
@@ -317,6 +323,12 @@ Result parse_provider(const json& root, const std::filesystem::path& base, Provi
     if (out.credential_mode == ProviderCredentialMode::ApiKeyHeader &&
         out.protocol != ProviderProtocol::GenerateContent) {
         return fail(ConfigProblem::InvalidValue, "provider.credential_mode");
+    }
+    if (out.personal_broker &&
+        (out.protocol != ProviderProtocol::ChatCompletions || out.host != "127.0.0.1" ||
+         out.target != "/v1/chat/completions" || out.trust_file.empty() ||
+         !out.credential_rotation_origin.empty() || out.rate_limit_retries != 0)) {
+        return fail(ConfigProblem::InvalidValue, "provider.personal_broker");
     }
     const bool has_version_name = o.contains("api_version_header_name");
     const bool has_version_value = o.contains("api_version_header_value");

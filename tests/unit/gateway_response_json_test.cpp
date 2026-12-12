@@ -46,15 +46,21 @@ TEST(GatewayResponseJson, ReadsOnlyAllowedFields) {
     EXPECT_EQ(parsed->usage->total_tokens, 7);
 }
 
-TEST(GatewayResponseJson, RejectsToolsAudioAndLogprobs) {
+TEST(GatewayResponseJson, PreservesChatTextWithToolsAudioAndLogprobs) {
     const json call = json::array({{{"id", "c"}, {"type", "function"}}});
-    EXPECT_EQ(gw::parse_provider_answer(answer({{"tool_calls", call}}).dump()).error(), gw::AnswerError::Forbidden);
-    EXPECT_EQ(gw::parse_provider_answer(answer({{"tool_calls", json::array()}}).dump()).error(), gw::AnswerError::Forbidden);
-    EXPECT_EQ(gw::parse_provider_answer(answer({{"audio", {{"data", "x"}}}}).dump()).error(), gw::AnswerError::Forbidden);
-    EXPECT_EQ(gw::parse_provider_answer(answer(json::object(), {{"logprobs", {{"content", json::array()}}}}).dump()).error(),
-              gw::AnswerError::Forbidden);
-    // null 은 없는 것과 같다
-    EXPECT_TRUE(gw::parse_provider_answer(answer({{"tool_calls", nullptr}}).dump()).has_value());
+    const auto parsed = gw::parse_provider_answer(answer({{"tool_calls", call}, {"audio", {{"data", "x"}}}},
+        {{"finish_reason", "tool_calls"}, {"logprobs", {{"content", json::array()}}}}).dump());
+    ASSERT_TRUE(parsed);
+    EXPECT_EQ(parsed->content.view(), "답입니다");
+    EXPECT_EQ(parsed->finish_reason, "stop");
+    EXPECT_FALSE(gw::parse_provider_answer(answer({{"content", nullptr}, {"tool_calls", call}}).dump()));
+
+    const auto blocks = json::array({nullptr, {{"text", "첫 "}, {"type", "text"}},
+                                     {{"text", {{"transcript", "음성에 딸린 설명"}}}, {"type", "audio"}},
+                                     {{"type", "text"}, {"text", "답변"}}});
+    const auto multipart = gw::parse_provider_answer(answer({{"content", blocks}}).dump());
+    ASSERT_TRUE(multipart);
+    EXPECT_EQ(multipart->content.view(), "첫 답변");
 }
 
 TEST(GatewayResponseJson, RejectsMalformedAnswers) {
@@ -102,6 +108,85 @@ TEST(GatewayResponseJson, ReadsGeneratedContentAndMapsItsFinishStatus) {
     EXPECT_EQ(limited->finish_reason, "length");
 }
 
+TEST(GatewayResponseJson, IgnoresGeneratedThoughtSignatureOnTextOnlyAnswer) {
+    const auto parsed = gw::parse_provider_answer(
+        generated_answer({{"text", "답입니다"}, {"thoughtSignature", "c3ludGhldGlj"}}).dump(),
+        gw::ProviderProtocol::GenerateContent);
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->content.view(), "답입니다");
+    EXPECT_EQ(parsed->finish_reason, "stop");
+
+    const auto non_string = generated_answer({{"text", "답입니다"}, {"thoughtSignature", json::object()}});
+    const auto without_signature = gw::parse_provider_answer(non_string.dump(), gw::ProviderProtocol::GenerateContent);
+    ASSERT_TRUE(without_signature);
+    EXPECT_EQ(without_signature->content.view(), "답입니다");
+    const auto tool = generated_answer({{"functionCall", {{"name", "tool"}}}, {"thoughtSignature", "c3ludGhldGlj"}});
+    EXPECT_EQ(gw::parse_provider_answer(tool.dump(), gw::ProviderProtocol::GenerateContent).error(),
+              gw::AnswerError::Forbidden);
+}
+
+TEST(GatewayResponseJson, IgnoresAdditionalMetadataOnGeneratedTextOnlyAnswer) {
+    const json reply = generated_answer({
+        {"text", "답입니다"}, {"thought", false},
+        {"futureMetadata", {{"text", "버리는 부가 정보"}, {"detail", json::array({1, true, nullptr})}}},
+    });
+    const auto parsed = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->content.view(), "답입니다");
+}
+
+TEST(GatewayResponseJson, UsesFinalTextAndDiscardsGeneratedThoughtSummaries) {
+    auto reply = generated_answer({{"thought", true}, {"text", "검사할 자료를 찾는 중"}});
+    auto& parts = reply["candidates"][0]["content"]["parts"];
+    EXPECT_FALSE(gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent));
+    parts.push_back({{"thoughtSignature", "signature-only"}});
+    parts.push_back({{"text", "최종 답변"}, {"thought", false}, {"thoughtSignature", "signature"}});
+    const auto parsed = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
+    ASSERT_TRUE(parsed) << static_cast<int>(parsed.error());
+    EXPECT_EQ(parsed->content.view(), "최종 답변");
+
+    parts.push_back({{"functionCall", {{"name", "tool"}}}});
+    parts.push_back({{"inlineData", {{"mimeType", "audio/wav"}, {"data", "aUdhdmU="}}}});
+    parts.push_back({{"text", " 이어서 출력합니다."}});
+    const auto mixed = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
+    ASSERT_TRUE(mixed);
+    EXPECT_EQ(mixed->content.view(), "최종 답변 이어서 출력합니다.");
+}
+
+TEST(GatewayResponseJson, ReadsFinalTextAfterProviderManagedCodeExecution) {
+    auto reply = generated_answer({{"text", "계산 계획"}});
+    auto& parts = reply["candidates"][0]["content"]["parts"];
+    parts.push_back({{"executableCode", {{"language", "PYTHON"}, {"code", "print(12 + 5)"}}}});
+    EXPECT_FALSE(gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent));
+    parts.push_back({{"codeExecutionResult", {{"outcome", "OUTCOME_OK"}, {"output", "17"}}}});
+    EXPECT_FALSE(gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent));
+    parts.push_back({{"text", "합계 17개"}});
+    const auto parsed = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
+    ASSERT_TRUE(parsed);
+    EXPECT_EQ(parsed->content.view(), "합계 17개");
+
+    parts[1]["executableCode"] = "not an object";
+    const auto malformed = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
+    ASSERT_FALSE(malformed);
+    EXPECT_EQ(malformed.error(), gw::AnswerError::Forbidden);
+}
+
+TEST(GatewayResponseJson, RejectsNonTextPayloadMixedIntoGeneratedTextPart) {
+    for (const auto* key : {"inlineData", "fileData", "functionCall", "functionResponse",
+                            "executableCode", "codeExecutionResult", "toolCall", "toolResponse"}) {
+        const auto reply = generated_answer({{"text", "답입니다"}, {key, json::object()}});
+        const auto parsed = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
+        ASSERT_FALSE(parsed.has_value()) << key;
+        EXPECT_EQ(parsed.error(), gw::AnswerError::Forbidden) << key;
+    }
+    for (const auto& thought : {json("false"), json(nullptr)}) {
+        const auto reply = generated_answer({{"text", "추론 요약"}, {"thought", thought}});
+        const auto parsed = gw::parse_provider_answer(reply.dump(), gw::ProviderProtocol::GenerateContent);
+        ASSERT_FALSE(parsed.has_value());
+        EXPECT_EQ(parsed.error(), gw::AnswerError::Forbidden);
+    }
+}
+
 TEST(GatewayResponseJson, ReadsMessagesAndMapsItsFinishStatus) {
     const auto parsed = gw::parse_provider_answer(messages_answer().dump(), gw::ProviderProtocol::Messages);
     ASSERT_TRUE(parsed.has_value());
@@ -117,23 +202,30 @@ TEST(GatewayResponseJson, ReadsMessagesAndMapsItsFinishStatus) {
     EXPECT_EQ(limited->finish_reason, "length");
 }
 
-TEST(GatewayResponseJson, NewFormatsRejectOtherWireShapesAndMultipleResults) {
+TEST(GatewayResponseJson, ProjectsTheFirstCandidateAndRejectsUnusableAnswers) {
     EXPECT_FALSE(gw::parse_provider_answer(answer().dump(), gw::ProviderProtocol::GenerateContent));
     EXPECT_FALSE(gw::parse_provider_answer(answer().dump(), gw::ProviderProtocol::Messages));
     EXPECT_FALSE(gw::parse_provider_answer(generated_answer().dump(), gw::ProviderProtocol::Messages));
 
     auto candidate_reply = generated_answer();
-    candidate_reply["candidates"].push_back(candidate_reply["candidates"][0]);
-    EXPECT_EQ(gw::parse_provider_answer(candidate_reply.dump(), gw::ProviderProtocol::GenerateContent).error(),
-              gw::AnswerError::Forbidden);
+    candidate_reply["candidates"].push_back(generated_answer({{"text", "별도 후보"}})["candidates"][0]);
+    const auto selected = gw::parse_provider_answer(candidate_reply.dump(), gw::ProviderProtocol::GenerateContent);
+    ASSERT_TRUE(selected);
+    EXPECT_EQ(selected->content.view(), "답입니다");
     EXPECT_EQ(gw::parse_provider_answer(generated_answer({{"functionCall", {{"name", "tool"}}}}).dump(),
                                         gw::ProviderProtocol::GenerateContent).error(), gw::AnswerError::Forbidden);
     EXPECT_EQ(gw::parse_provider_answer(generated_answer(nullptr).dump(), gw::ProviderProtocol::GenerateContent).error(),
               gw::AnswerError::Forbidden);
 
     auto messages = messages_answer();
-    messages["content"].push_back(messages["content"][0]);
-    EXPECT_EQ(gw::parse_provider_answer(messages.dump(), gw::ProviderProtocol::Messages).error(), gw::AnswerError::Forbidden);
+    messages["content"].push_back({{"type", "thinking"}, {"text", "추론 본문"}});
+    messages["content"].push_back({{"text", " 그다음 답입니다"}, {"type", "text"}});
+    messages["content"].push_back({{"type", "tool_use"}, {"id", "x"}});
+    messages["stop_reason"] = "tool_use";
+    const auto mixed = gw::parse_provider_answer(messages.dump(), gw::ProviderProtocol::Messages);
+    ASSERT_TRUE(mixed);
+    EXPECT_EQ(mixed->content.view(), "답입니다 그다음 답입니다");
+    EXPECT_EQ(mixed->finish_reason, "stop");
     EXPECT_EQ(gw::parse_provider_answer(messages_answer({{"type", "tool_use"}, {"id", "x"}}).dump(),
                                         gw::ProviderProtocol::Messages).error(), gw::AnswerError::Forbidden);
     EXPECT_EQ(gw::parse_provider_answer(messages_answer({{"type", nullptr}, {"text", "답입니다"}}).dump(),
@@ -149,6 +241,15 @@ TEST(GatewayResponseJson, NewFormatsKeepDuplicateKeyAndDepthGuards) {
     const std::string duplicate_generated =
         R"({"candidates":[{"content":{"role":"model","parts":[{"text":"a","text":"b"}]}}]})";
     EXPECT_EQ(gw::parse_provider_answer(duplicate_generated, gw::ProviderProtocol::GenerateContent).error(),
+              gw::AnswerError::Malformed);
+    const std::string duplicate_metadata =
+        R"({"candidates":[{"content":{"role":"model","parts":[{"text":"a","extra":{"x":1,"x":2}}]}}]})";
+    EXPECT_EQ(gw::parse_provider_answer(duplicate_metadata, gw::ProviderProtocol::GenerateContent).error(),
+              gw::AnswerError::Malformed);
+    const std::string deep_metadata =
+        R"({"candidates":[{"content":{"role":"model","parts":[{"text":"a","extra":)" +
+        std::string(20, '[') + "0" + std::string(20, ']') + "}]}}]}";
+    EXPECT_EQ(gw::parse_provider_answer(deep_metadata, gw::ProviderProtocol::GenerateContent).error(),
               gw::AnswerError::Malformed);
     const std::string duplicate_messages =
         R"({"role":")" + model_role() + R"(","content":[{"type":"text","text":"a","text":"b"}]})";

@@ -1,0 +1,46 @@
+services:
+  api:
+    image: ${PA_PERSONAL_LIBRECHAT_IMAGE:-librechat-prompt-airlock:v0.8.9-alpine3.25.0}
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PROMPT_AIRLOCK_IN_APP_APPROVAL: "1"
+      PROMPT_AIRLOCK_PERSONAL: "1"
+      PROMPT_AIRLOCK_TOKEN: ""
+      PROMPT_AIRLOCK_GATEWAY_ORIGIN: https://127.0.0.1:18743
+      PROMPT_AIRLOCK_GATEWAY_CA_FILE: /run/librechat/gateway-ca.pem
+      PROMPT_AIRLOCK_SOURCE_TOKEN_FILE: /run/personal-app/gateway.token
+      PROMPT_AIRLOCK_PERSONAL_GATEWAY_ORIGIN: https://127.0.0.1:18745
+      PROMPT_AIRLOCK_PERSONAL_PORT: "18746"
+      PROMPT_AIRLOCK_PERSONAL_PROFILES_FILE: /run/personal-app/profiles.json
+      PROMPT_AIRLOCK_PERSONAL_TLS_KEY_FILE: /run/personal-app/broker.key
+      PROMPT_AIRLOCK_PERSONAL_TLS_CERT_FILE: /run/personal-app/broker.pem
+      PROMPT_AIRLOCK_PERSONAL_TOKEN_FILE: /run/personal-app/broker.token
+    volumes:
+      - ../../examples/librechat/librechat.personal.yaml:/app/librechat.yaml:ro
+      - ${PA_PERSONAL_APP_INPUT:?set the protected LibreChat input folder}:/run/personal-app:ro
+  gateway-personal:
+    image: ${PA_GATEWAY_IMAGE_REPO:-prompt-airlock-gateway}:latest
+    restart: unless-stopped
+    network_mode: host
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m
+    working_dir: /var/lib/prompt-airlock
+    volumes:
+      - ${PA_PERSONAL_GATEWAY_INPUT:?set the protected Gateway input folder}:/run/prompt-airlock:ro
+      - personal_gateway_runtime:/var/lib/prompt-airlock
+      - personal_gateway_audit:/var/lib/prompt-airlock/audit
+    healthcheck:
+      test: ["CMD", "/opt/prompt-airlock/bin/prompt-airlock", "check", "/var/lib/prompt-airlock/config.json"]
+      interval: 15s
+      timeout: 10s
+      retries: 4
+      start_period: 30s
+
+volumes:
+  personal_gateway_runtime:
+  personal_gateway_audit:

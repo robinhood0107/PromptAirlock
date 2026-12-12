@@ -461,7 +461,8 @@ int serve(const std::filesystem::path& config_path) {
         },
         std::move(provider_call), config->output_token_cap,
         config->provider.model, work.get_executor(), audit_log->get(), gw::pipeline_in_flight_limit, gw::request_time_limit,
-        std::move(*sentence), {}, config->provider.protocol, config->provider.rate_limit_retries);
+        std::move(*sentence), {}, config->provider.protocol, config->provider.rate_limit_retries,
+        config->provider.personal_broker);
     if (tls->cert_days && *tls->cert_days < 30) {
         std::fprintf(stderr, "prompt-airlock: warning: listen certificate expires in %d days\n", *tls->cert_days);
         (void)(*audit_log)->append("cert_expiry", "warn", {{"days_left", *tls->cert_days}});

@@ -180,7 +180,7 @@ Vault는 처음 범위를 열 때 자식 프로세스로 띄운다. 연결이 �
 | `gateway/error_body.hpp`, `error_body.cpp` | Chat Completions 호환 error 객체. 사유 코드 이름과 차단 종류만 담는다 | `error_response`, `EntryError`, `JsonResponse` |
 | `gateway/server.hpp`, `server.cpp` | Beast HTTPS 서버(coroutine). TLS → 인증 → 경로·메서드·형식 → 등급 헤더 → 본문 상한 → handler 순서 | `Server`, `ServerLimits`, `AcceptedRequest`, `RequestHandler` |
 | `gateway/request_json.hpp`, `request_json.cpp` | 요청 JSON 을 SAX 로 읽어 검사 대상 묶음과 파라미터로. 허용 밖 키·중복 키·깊이 16 초과에서 바로 멈춤 | `parse_request`, `ParsedRequest` |
-| `gateway/response_json.hpp`, `response_json.cpp` | provider 응답에서 첫 choice 의 role·content·finish_reason 과 usage 만 SAX 로 읽고, 클라이언트 응답을 새로 만든다. tool_calls·audio·images·logprobs 가 값을 가지면 거절 | `parse_provider_answer`, `client_response_body`, `ProviderAnswer` |
+| `gateway/response_json.hpp`, `response_json.cpp` | provider 응답에서 첫 답변의 텍스트 조각을 순서대로 이어 붙인다. 오디오·이미지·파일·도구 호출 등의 비텍스트 데이터는 제외하고, 보호 검사를 거친 텍스트와 종료 상태·사용량으로 클라이언트 응답을 새로 만든다. | `parse_provider_answer`, `client_response_body`, `ProviderAnswer` |
 | `gateway/provider_json.hpp`, `provider_json.cpp` | 검증된 요청으로 provider 요청 본문을 새로 만든다(고정 모델 별칭, n=1, stream=false) | `provider_request_body` |
 | `gateway/pipeline.hpp`, `pipeline.cpp` | 처리 단계 연결. 어느 단계든 실패하면 provider 를 부르지 않는다. 응답은 다시 탐지해 검사하고 같은 요청 범위에서만 복원한다 | `Pipeline`, `PseudonymScope`, `ScopeOpener`, `ProviderCall` |
 | `src/gateway/role_name.hpp` | 메시지 역할 이름. 이전 응답 역할 이름은 바이트 배열 상수 한 곳에만 둔다(ADR 0020) | `detail::role_name`, `detail::parse_role` |

@@ -4,7 +4,21 @@
 
 학생의 학습과 교육을 위해 시작한 프로젝트입니다.
 
-[최종 발표](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/) | [합성 문서 시연](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/#documents) | [로컬 실행](#빠른-시작) | [검수 점수](#검수-점수와-범위)
+[로컬 실행](#빠른-시작) | [배포 절차](#배포와-접근-통제) | [보고서와 발표 자료](#보고서와-발표-자료) | [검수 점수](#검수-점수와-범위)
+
+[English](README.en.md)
+
+## 보고서와 발표 자료
+
+| 자료 | 열기 |
+|---|---|
+| 사전보고서 | [LaTeX 보고서 PDF](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.pdf), [요약](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.md) |
+| 월별 진행보고 | [9월 진행과 10월 계획](https://robinhood0107.github.io/prompt-airlock-webslide/2026-10/) |
+| 중간 보고 | [슬라이드](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/), [대본](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/script.md), [영상과 화면 ZIP](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/media/presentation-offline.zip) |
+| 기말 보고 | [슬라이드](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/), [대본](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/script.md), [영상과 화면 ZIP](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing-offline.zip) |
+| 합성 문서 시연 | [발표에서 보기](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/#documents), [MP4](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing.mp4), [WebM](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing.webm), [Docker 시연 안내](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/docker-demo.md) |
+
+사전보고서는 정책 문서 2건, 연구·평가 논문 6건, 공식 구현 문서 2건을 비교했습니다. 조사에서 제안한 전송 정책 검사, 한국어 민감정보 탐지, 요청별 가명화와 응답 복원을 이 프로젝트에서 구현하고 검증했습니다. [발표 자료 목록](https://robinhood0107.github.io/prompt-airlock-webslide/)과 [산출물 저장소](https://github.com/robinhood0107/prompt-airlock-webslide)에서 그림, 영상과 재현 자료를 찾아볼 수 있습니다.
 
 ## 사용 화면과 흐름
 
@@ -50,29 +64,53 @@ Prompt Airlock Gateway (C++23) ↔ 문서 추출 프로세스
 
 ## 빠른 시작
 
-처음에는 [네이티브 빌드](#네이티브-빌드와-시험)를 한 뒤 [로컬 모의 모델 연동](docs/local-mock-smoke.md)을 실행합니다. 외부 키 없이 정상 가명 복원, 금지 등급 차단, 전송 본문의 합성 이메일 원문 유무를 확인할 수 있습니다.
+| 목적 | 시작할 곳 | 성공 확인 |
+|---|---|---|
+| Linux 서버에서 LibreChat 실행 | [Docker 빠른 실행](#docker-빠른-실행) | 로그인 화면이 열리고 중앙 모델이 표시됩니다. |
+| Windows에서 소스 빌드 | [Windows](#windows) | CTest가 끝나고 실행 파일이 생깁니다. |
+| Ubuntu 또는 WSL에서 소스 빌드 | [Ubuntu Linux 또는 WSL](#ubuntu-linux-또는-wsl) | CTest가 끝나고 실행 파일이 생깁니다. |
+| API 키 없이 실제 보호 흐름 시험 | [로컬 모의 모델 연동](docs/local-mock-smoke.md) | 합성 연락처가 답변에서는 복원되고 모의 모델 수신에는 원문이 없습니다. |
 
-LibreChat 화면까지 한 번에 실행하려면 Linux amd64 Docker 호스트에서 Gateway, LibreChat, MongoDB를 한 Compose 프로젝트로 올립니다. 먼저 [출처 자격, 인증서, 로컬 설정 준비](deploy/librechat/README.md#로컬-시작)를 완료합니다. 검증한 Linux 빌드를 설치 묶음으로 패키징하면 아래 명령으로 같은 저장소에서 실행할 수 있습니다.
+### Docker 빠른 실행
 
-```bash
-# 저장소 루트에서 실행합니다.
-build="$HOME/.cache/prompt-airlock/main/linux-gcc14"
-bash deploy/native/linux/package.sh "$build" "$PWD/deploy/gateway/dist"
-cd deploy/librechat
-docker compose -p librechat-local config --quiet
-docker compose -p librechat-local build gateway
-docker compose -p librechat-local pull api mongodb
-docker compose -p librechat-local up --pull never -d
-docker compose -p librechat-local ps
-```
+1. 실행 환경과 설정 준비
 
-같은 호스트에서 `http://127.0.0.1:3080`을 엽니다. 첫 계정을 등록한 뒤 등록을 닫는 절차, 볼륨과 종료 방법은 [Compose 안내](deploy/librechat/README.md)에 있습니다. 공개 저장소의 이미지를 바로 받으려면 승인된 Gateway 이미지의 digest가 필요합니다. [Docker Hub 이미지 사용 절차](deploy/librechat/README.md#고정-이미지로-실행)
+   Linux amd64 서버에 Docker Engine과 Compose v2가 필요합니다. `.env`, Gateway 설정, 인증서와 출처 토큰을 준비합니다. 첫 계정을 만들 때만 `ALLOW_REGISTRATION=true`를 사용합니다. [설정 파일 만드는 법](deploy/librechat/README.md#로컬-시작)
+2. 빌드하고 실행
 
-텍스트 PDF를 받아야 하면 [PDFium 빌드와 묶음 안내](tools/pdfium/README.md)의 고정 패키지로 Gateway를 빌드합니다. 설치 묶음은 PDFium 고지와 manifest도 검사합니다. 빌드 캐시의 경로와 별도로 고지를 포함한 패키지를 넘길 때는 `package.sh`의 세 번째 인자로 그 패키지 폴더를 지정합니다. [설치 묶음 안내](deploy/native/README.md)
+   [Ubuntu 빌드](#ubuntu-linux-또는-wsl)가 끝나면 저장소 루트에서 아래 명령을 실행합니다. 승인된 이미지가 이미 있다면 [레지스트리에서 받아 실행하는 방법](deploy/librechat/README.md#고정-이미지로-실행)으로 넘어갑니다.
+
+   ```bash
+   build="$HOME/.cache/prompt-airlock/main/linux-gcc14"
+   bash deploy/native/linux/package.sh "$build" "$PWD/deploy/gateway/dist"
+   cd deploy/librechat
+   docker compose -p librechat-local config --quiet
+   docker compose -p librechat-local build gateway
+   docker compose -p librechat-local pull api mongodb
+   docker compose -p librechat-local up --pull never -d
+   docker compose -p librechat-local ps
+   ```
+
+3. 첫 계정 만들기
+
+   서버에서 `http://127.0.0.1:3080`을 엽니다. 다른 PC에서는 `ssh -N -L 3080:127.0.0.1:3080 사용자@서버주소`를 실행한 뒤 같은 주소를 엽니다. 계정을 만든 다음 `.env`의 `ALLOW_REGISTRATION`을 `false`로 바꾸고 아래 명령으로 앱을 다시 시작합니다. 로그인한 뒤 중앙 모델에 합성 질문을 보냅니다.
+
+   ```bash
+   docker compose -p librechat-local up --no-deps --force-recreate --pull never -d api
+   ```
+
+| 다음 작업 | 방법 |
+|---|---|
+| 텍스트 PDF 켜기 | [고정 PDFium 패키지](tools/pdfium/README.md)로 빌드합니다. 패키징할 때 고지 폴더를 세 번째 인자로 전달합니다. |
+| 상태 확인 | `docker compose -p librechat-local ps`를 실행합니다. |
+| 종료 | `docker compose -p librechat-local down`을 실행합니다. 계정과 대화 볼륨은 보존합니다. |
+| 개인 키 연결 추가 | [LibreChat 개인 키 설치 및 사용](docs/librechat-personal-accounts.md)을 따릅니다. |
 
 ## 배포와 접근 통제
 
-전용 Linux amd64 호스트 또는 VM에서 로컬 연결로 먼저 운영합니다. 앱, Gateway, MongoDB는 루프백 주소에 두고, 원격 사용이 필요하면 승인한 내부 접근 경로와 사용자 인증을 별도로 준비합니다. Docker 권한, 앱 계정, 운영 자격, 원문을 저장할 수 있는 볼륨과 감사 기록을 각각 통제합니다. [호스트 배포 전 확인](deploy/librechat/README.md#배포-전-접근-통제)
+1. 전용 Linux amd64 호스트나 VM에서 [Docker 빠른 실행](#docker-빠른-실행)으로 시작합니다.
+2. Prompt Airlock의 기본 이미지는 `:latest`이며 운영 스택에서는 정식 버전 태그나 digest를 고정할 수 있습니다. LibreChat, MongoDB와 빌드 입력은 버전을 고정합니다. [이미지 버전 규칙](deploy/librechat/README.md#이미지-버전-규칙)과 [Docker Scout 검사](deploy/librechat/README.md#배포-전-확인)를 참고합니다.
+3. 계정 등록을 닫고 외부망에서 Gateway와 MongoDB에 직접 닿지 않는지 확인합니다. 원격 사용자는 승인된 내부 경로로 앱에 접속합니다. [호스트 배포 전 확인](deploy/librechat/README.md#배포-전-접근-통제)
 
 ## 구성
 
@@ -87,24 +125,30 @@ docker compose -p librechat-local ps
 
 ## 네이티브 빌드와 시험
 
-Docker 없이 C++23 Gateway와 Rust Vault를 빌드하고 시험할 수 있습니다. 새 PC에서는 저장소를 복제한 뒤 저장소 루트에서 아래 OS별 도구를 준비합니다.
+1. 빌드 도구 준비
 
-```bash
-git clone https://github.com/robinhood0107/PromptAirlock.git
-cd PromptAirlock
-```
+| 환경 | 필요한 도구 |
+|---|---|
+| Windows | Visual Studio 2022 또는 Build Tools의 `Desktop development with C++`, Windows SDK, LLVM clang-cl |
+| Ubuntu / WSL | GCC 14, g++-14. Sanitizer와 퍼즈 시험에는 clang++-23 |
+| 공통 | Git, CMake 3.28 이상, Ninja, Rust와 Cargo. Rust 버전은 [vault/rust-toolchain.toml](vault/rust-toolchain.toml) 기준 |
 
-### 새 Windows/Ubuntu 개발 환경
+2. 저장소 내려받기
 
-Windows에는 Visual Studio 2022 Community 또는 Build Tools의 Desktop development with C++ workload, Windows SDK, LLVM clang-cl이 필요합니다. Ubuntu/WSL에서는 GCC 14와 g++-14를 사용하며 sanitizer/fuzz preset에는 clang++-23도 필요합니다. 두 OS 모두 CMake 3.28 이상, Ninja, Git, Rust stable과 Cargo가 필요합니다. 도구는 각 공급자의 공식 설치 안내로 준비하고, 이 저장소의 빌드 wrapper에 시스템 PATH 변경은 필요하지 않습니다.
+   같은 터미널에서 빌드까지 이어갑니다.
 
-vcpkg manifest와 Cargo.lock이 의존성 판을 고정합니다. 아래 절차는 공식 vcpkg 저장소를 사용하고 이 저장소의 baseline `19780d9cdf84d0944cf9a318666703b89ab6629c`로 checkout합니다. bootstrap telemetry는 끄며 `VCPKG_ROOT`는 현재 터미널 세션에만 설정합니다.
+   ```bash
+   git clone https://github.com/robinhood0107/PromptAirlock.git
+   cd PromptAirlock
+   ```
 
-빌드에 사용한 환경은 Visual Studio Community 2022 17.14, Ubuntu WSL의 GCC 14, Rust 1.99.0입니다. 두 환경에서 CMake, Ninja와 고정 vcpkg baseline을 사용했습니다. 새 호스트에서는 동일한 의존성과 설정으로 설치 및 합성 요청을 다시 확인합니다.
+3. 빌드와 시험
+
+   [Windows](#windows) 또는 [Ubuntu Linux 또는 WSL](#ubuntu-linux-또는-wsl) 명령을 실행합니다. vcpkg 버전 고정부터 빌드와 CTest까지 한 번에 진행합니다.
 
 ### Windows
 
-새 사용자에게는 관리자 소유 기본 경로 대신 쓰기 가능한 사용자 디렉터리를 권합니다. 같은 PowerShell 창에서 vcpkg를 준비하고 configure/build/ctest를 실행합니다.
+Windows에서는 PowerShell을 사용합니다.
 
 ```powershell
 $env:VCPKG_ROOT = Join-Path $HOME 'src\PromptAirlock\vcpkg'
@@ -116,22 +160,14 @@ git -C $env:VCPKG_ROOT checkout 19780d9cdf84d0944cf9a318666703b89ab6629c
 & (Join-Path $env:VCPKG_ROOT 'bootstrap-vcpkg.bat') -disableMetrics
 git -C $env:VCPKG_ROOT rev-parse HEAD
 
-tools\win-dev.cmd cmake --preset win-debug
-tools\win-dev.cmd cmake --build --preset win-debug --parallel 4
-tools\win-dev.cmd ctest --preset win-debug
-```
-
-전체 workflow를 쓸 때는 다음 명령 하나로 configure/build/ctest를 실행합니다.
-
-```powershell
 tools\win-dev.cmd cmake --workflow --preset win-debug
 ```
 
-wrapper는 Visual Studio 2022 x64 환경을 현재 프로세스에만 설정하고 VCPKG_ROOT를 보존합니다. Visual Studio Open Folder UI는 preset을 표시하지만 이 문서의 검증은 CLI로 했으며 IDE 화면은 실행하지 않았습니다.
+CTest 실패가 0건이면 `build/win-debug/apps/prompt-airlock/prompt-airlock.exe`가 준비된 상태입니다.
 
 ### Ubuntu Linux 또는 WSL
 
-Ubuntu WSL login shell에서 vcpkg baseline과 C++ 도구를 준비한 뒤 같은 저장소 루트에서 build/test를 실행합니다. WSL vcpkg는 사용자 홈 아래의 checkout을 사용합니다.
+Ubuntu 로그인 셸에서 실행합니다.
 
 ```bash
 export VCPKG_ROOT="$HOME/dev/vcpkg"
@@ -143,32 +179,60 @@ git -C "$VCPKG_ROOT" checkout 19780d9cdf84d0944cf9a318666703b89ab6629c
 "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 git -C "$VCPKG_ROOT" rev-parse HEAD
 
-tools/wsl-dev.sh cmake --preset linux-gcc14
-tools/wsl-dev.sh cmake --build --preset linux-gcc14 --parallel 4
-tools/wsl-dev.sh ctest --preset linux-gcc14
-```
-
-전체 workflow는 다음과 같습니다.
-
-```bash
 tools/wsl-dev.sh cmake --workflow --preset linux-gcc14
 ```
 
-linux-clang-asan-ubsan, linux-clang-tsan, linux-clang-fuzz도 지원합니다. fuzz preset의 기본 길이는 대상마다 60초입니다. CTest에는 Rust Vault의 cargo test --locked가 포함됩니다. WSL wrapper는 login shell에서 실행하고 VCPKG_ROOT는 그 세션에만 적용합니다.
+CTest 실패가 0건이면 `$HOME/.cache/prompt-airlock/main/linux-gcc14/apps/prompt-airlock/prompt-airlock`이 준비된 상태입니다.
 
-### 실행 파일과 첫 mock 요청
+### 첫 요청
 
-Windows win-debug 실행 파일은 build/win-debug/apps/prompt-airlock/prompt-airlock.exe와 같은 폴더의 prompt-airlock-extract.exe, build/win-debug/tools/mock-provider/mock-provider.exe입니다. WSL linux-gcc14 build root는 $HOME/.cache/prompt-airlock/main/linux-gcc14이고 Gateway와 mock 실행 파일은 apps/prompt-airlock/ 및 tools/mock-provider/ 아래에 있습니다.
-
-보호된 합성 config, test CA, `request-auth.curl` 생성, 엄격한 TLS 확인, 첫 O 요청과 C 차단 절차는 [로컬 모의 모델 연동 안내](docs/local-mock-smoke.md)에 있습니다. 네이티브 설치 묶음과 WSL 사용자 서비스는 [로컬 설치 안내](deploy/native/README.md)를 참고합니다.
+1. [모의 모델 튜토리얼](docs/local-mock-smoke.md)에서 사용하는 OS를 고릅니다.
+2. 테스트 CA와 합성 설정을 만든 뒤 Gateway를 시작합니다.
+3. 일반 요청과 차단 요청을 한 번씩 보냅니다. 안내에 적힌 응답과 모의 호출 수가 일치하면 준비가 끝납니다. [설치 안내](deploy/native/README.md)
 
 ## 로컬 콘솔과 채팅 앱
 
-시작은 위의 [네이티브 빌드와 시험](#네이티브-빌드와-시험)과 [로컬 mock 연동 가이드](docs/local-mock-smoke.md)를 따릅니다. 설치 묶음은 [로컬 설치 안내](deploy/native/README.md)를 확인하세요.
+| 하려는 일 | 안내 |
+|---|---|
+| 첨부 질문과 전송 승인 | [LibreChat과 Open WebUI](docs/chat-app-guide.md) |
+| 외부 모델 호출 없이 결과 확인 | [로컬 미리보기](docs/local-console.md#미리보기) |
+| 파일 형식과 용량 확인 | [문서 입력](docs/file-input.md) |
+| 별도 채팅 앱 연결 | [호환 앱 연결](docs/compatible-chat-apps.md) |
+| 배포 후보 확인 | [검증 절차](docs/verification.md) |
 
-LibreChat과 Open WebUI의 선택형 연결, 사용 시나리오와 오류 보고는 [두 채팅 앱 연결과 사용](docs/chat-app-guide.md)에 있습니다. 두 앱의 지원 파일과 승인 동작이 다르므로 사용 전 해당 안내를 확인하세요. 여러 모델의 운영자 설정은 [중앙 모델 목록](docs/central-model-routing.md)을 참고하세요. 기본 LibreChat 배포와 데이터 보존은 [LibreChat 배포 안내](deploy/librechat/README.md), 다른 앱 연결은 [호환 앱 연결 안내](docs/compatible-chat-apps.md)를 따릅니다.
+## 사용자와 관리자 기능
 
-배포 전에는 [검증 안내](docs/verification.md)를 확인하고, 운영자는 [로컬 콘솔](docs/local-console.md)에서 미리보기와 관리자 조회를 사용합니다. 문서 처리 제한은 [문서 파일 입력](docs/file-input.md)에 있습니다.
+LibreChat이 기본 채팅 화면입니다. 관리자가 제공한 중앙 모델은 사용자가 개인 API 키를 등록하지 않아도 쓸 수 있습니다.
+
+1. 로그인하고 모델 메뉴에서 중앙 모델을 고릅니다. 개인 모델은 키 등록 후 목록에 표시됩니다. [개인 키 등록](docs/librechat-personal-accounts.md#사용자)
+2. 질문을 쓰고 필요하면 문서를 첨부합니다.
+3. 확인 창이 뜨면 보낼 내용을 살펴봅니다. 승인하면 전송하고, 내용을 바꾸거나 취소할 수도 있습니다.
+
+| 사용자 기능 | 동작 |
+|---|---|
+| 보호 대화 | 질문과 보내는 대화 이력을 검사하고 민감한 값을 가명화합니다. 같은 요청에서 확인된 가명은 답변에서 복원합니다. |
+| 문서 첨부 | 지원 파일을 별도로 읽고 글 전체를 검사합니다. 형식, 용량과 모드의 차이는 [문서 입력](docs/file-input.md)에서 확인합니다. |
+| 미리보기 | 모델 호출 없이 가명화 결과와 판정을 확인합니다. [미리보기 절차](docs/local-console.md#미리보기) |
+| 확인과 차단 | 승인해야 하는 요청은 대기하고, 허용되지 않는 등급이나 정보는 막습니다. 채팅 화면의 승인, 취소와 수정은 [승인 연동](docs/approval-integration.md)에 설명합니다. |
+| 모델 선택 | 운영자 중앙 모델과 개인 키 모델을 별개로 제공합니다. 개인 키를 등록하거나 삭제하는 방법은 [사용자 안내](docs/librechat-personal-accounts.md#사용자)에 있습니다. |
+
+| 관리자 기능 | 설정과 검증 |
+|---|---|
+| 계정과 역할 | LibreChat 로그인 및 등록, 계정 접근 종료와 키 폐기. [계정 관리](docs/librechat-personal-accounts.md#관리자) |
+| 중앙 모델과 추론 강도 | 운영자 자격으로 모델을 준비해 검사한 목록을 게시합니다. 로컬 실행 모델의 추론 강도도 운영 설정으로 지정합니다. [모델 운영](docs/central-model-routing.md) |
+| 출처와 보호 범위 | 등록 출처 토큰의 발급과 폐기, 등급 설정, 기관 보호어 및 기관 번호 판정을 관리합니다. [출처 관리](docs/local-console.md#출처-키-관리), [판정 설계](docs/adr/0027-institution-policy-pack.md) |
+| 로컬 운영 명령 | `check`로 설정과 TLS 재료를 확인하고 `stats`로 요약합니다. `policy suggest`로 기관 보호어 후보를 확인합니다. [운영 콘솔](docs/local-console.md) |
+| 다른 앱과 직접 API | HTTPS 기반 채팅, 미리보기, 승인 규격을 제공합니다. [앱 연결](docs/compatible-chat-apps.md), [API 연동](docs/approval-integration.md) |
+| 감사와 보존 | 권한 있는 로컬 관리자 출처에서 통계와 제한된 전송 이력을 확인합니다. 앱의 원문 보관과 감사의 보관 범위는 각각 통제합니다. [감사와 운영](docs/adr/0021-audit-and-operations.md), [백업과 복구](deploy/librechat/README.md#저장-보존-백업과-복구) |
+| 제공자 자격과 장애 | 정적 키와 만료 토큰의 교체, 제한된 재시도, 인증·할당량 오류를 관리합니다. [자격 운영](docs/provider-credential-operations.md) |
+| 배포 선택 | 기본 LibreChat Compose, 텍스트 전용 Open WebUI 승인 연결, 네이티브 콘솔을 지원합니다. 이미지, 런타임 입력 및 데이터 볼륨을 분리합니다. [배포 안내](deploy/librechat/README.md), [설치 묶음](deploy/native/README.md) |
+
+### 관리자가 중앙 모델을 추가하는 순서
+
+1. 게이트웨이의 `provider.model`에 실제 모델 ID를 넣습니다. 키와 만료 토큰은 [보호된 자격 파일](docs/provider-credential-operations.md)에 둡니다.
+2. 허용 정책을 설정한 뒤 `prompt-airlock check CONFIG.json`을 실행하고 합성 요청을 한 건 보냅니다.
+3. [중앙 모델 목록](docs/central-model-routing.md#모델-목록과-갱신)에 모델 별칭과 게이트웨이 주소를 등록합니다. 로컬 실행 모델의 추론 강도는 [중앙 설정](docs/central-model-routing.md#중앙-파일에서-추론-강도-바꾸기)에서 바꿉니다.
+4. 개인 키를 넣지 않은 일반 계정으로 로그인해 모델이 보이고 응답하는지 확인합니다.
 
 ## 라이선스
 

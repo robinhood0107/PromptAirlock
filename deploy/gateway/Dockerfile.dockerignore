@@ -2,5 +2,17 @@
 !deploy/
 !deploy/gateway/
 !deploy/gateway/entrypoint.sh
+!deploy/gateway/portainer/
+!deploy/gateway/portainer/prepare.sh
+!deploy/gateway/portainer/tls.sh
+!deploy/gateway/portainer/settings.js
+!deploy/gateway/portainer/models.sh
+!deploy/gateway/portainer/credential.mjs
+!deploy/gateway/portainer/app.mjs
+!deploy/gateway/portainer/mongo.sh
+!deploy/gateway/portainer/mongo-health.sh
+!deploy/librechat/
+!deploy/librechat/librechat.yaml
+!deploy/librechat/mongo-init.js
 !deploy/gateway/dist/
 !deploy/gateway/dist/**

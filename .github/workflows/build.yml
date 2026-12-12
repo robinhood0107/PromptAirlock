@@ -8,6 +8,17 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      docker_hub_digest:
+        description: Published Prompt Airlock digest to verify by anonymous pull
+        required: false
+        type: string
+        default: ''
+      docker_hub_tag:
+        description: Docker Hub tag to verify (latest, a release version, or a release candidate)
+        required: false
+        type: string
+        default: latest
 
 permissions:
   contents: read
@@ -18,6 +29,7 @@ concurrency:
 
 jobs:
   repository-contracts:
+    if: github.event_name != 'workflow_dispatch' || inputs.docker_hub_digest == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -36,11 +48,12 @@ jobs:
       - name: Verify documents and package versions
         run: node .github/scripts/check-repo-contracts.mjs
       - name: Test approval and repository contracts
-        run: node --test .github/scripts/check-repo-contracts.test.mjs examples/approval-contract.test.mjs examples/publish-model-routes.test.mjs examples/prepare-model-gateway.test.mjs examples/rotate-provider-credential.test.mjs examples/librechat/model-routes.test.cjs
+        run: node --test .github/scripts/check-repo-contracts.test.mjs examples/approval-contract.test.mjs examples/publish-model-routes.test.mjs examples/prepare-model-gateway.test.mjs examples/rotate-provider-credential.test.mjs examples/librechat/model-routes.test.cjs examples/librechat/personal-provider.test.cjs
       - name: Test the Open WebUI adapter
         run: python -B -m unittest discover -s examples/open-webui -q
 
   linux-gcc14:
+    if: github.event_name != 'workflow_dispatch' || inputs.docker_hub_digest == ''
     runs-on: ubuntu-24.04
     # protobuf 처럼 큰 의존성을 처음 빌드할 때를 위한 여유. 캐시가 차면 수 분 안에 끝난다.
     timeout-minutes: 60
@@ -85,3 +98,45 @@ jobs:
       - name: Configure, build and test
         shell: bash
         run: tools/wsl-dev.sh cmake --workflow --preset linux-gcc14
+
+  docker-hub-pull:
+    if: github.event_name == 'workflow_dispatch' && inputs.docker_hub_digest != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      EXPECTED_DIGEST: ${{ inputs.docker_hub_digest }}
+      IMAGE_TAG: ${{ inputs.docker_hub_tag }}
+    steps:
+      - name: Pull and verify the published Gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          number='(0|[1-9][0-9]*)'
+          [[ "$IMAGE_TAG" == latest || "$IMAGE_TAG" =~ ^$number\.$number\.$number(-rc\.[1-9][0-9]*)?$ ]]
+          image="pjjpjj111/prompt-airlock"
+          reference="$image:$IMAGE_TAG"
+          export DOCKER_CONFIG="$(mktemp -d)"
+          docker pull --platform linux/amd64 "$reference"
+          docker image inspect --format '{{json .RepoDigests}}' "$reference" |
+            jq -e --arg expected "$image@$EXPECTED_DIGEST" 'index($expected) != null'
+          if [[ "$IMAGE_TAG" != latest ]]; then
+            test "$GITHUB_REF" = "refs/tags/v$IMAGE_TAG"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$reference")" = "$IMAGE_TAG"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$reference")" = "$GITHUB_SHA"
+          fi
+          test "$(docker image inspect --format '{{.Config.User}}' "$reference")" = '1000:1000'
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true --entrypoint sh "$reference" \
+            -c 'test -x /opt/prompt-airlock/bin/prompt-airlock && test ! -e /opt/prompt-airlock/share/models'
+          archive="$RUNNER_TEMP/gateway.tar"
+          docker save --output "$archive" "$reference"
+          tar -xOf "$archive" manifest.json | jq -er '.[0].Layers[]' > "$RUNNER_TEMP/layers"
+          while IFS= read -r layer; do
+            tar -xOf "$archive" "$layer" | tar -tf - > "$RUNNER_TEMP/layer-files"
+            if grep -Eq '(^|/)opt/prompt-airlock/share/models(/|$)|\.onnx$' "$RUNNER_TEMP/layer-files"; then
+              echo 'A model file was found in an image layer.' >&2
+              exit 1
+            fi
+          done < "$RUNNER_TEMP/layers"
+          printf 'Verified anonymous pull of %s at %s\n' "$reference" "$EXPECTED_DIGEST"

@@ -1,0 +1,426 @@
+diff --git a/api/server/routes/agents/chat.js b/api/server/routes/agents/chat.js
+index 0607c88..0f68926 100644
+--- a/api/server/routes/agents/chat.js
++++ b/api/server/routes/agents/chat.js
+@@ -64,13 +64,13 @@ router.use(guardSubagentThreadTurn);
+ router.use(buildEndpointOption);
+ 
+ const controller = async (req, res, next) => {
+-  if (req.body.endpoint === promptAirlockApproval.endpoint) {
++  if (req.body.endpoint === promptAirlockApproval.endpoint || promptAirlockApproval.isPersonal(req.body.endpoint)) {
+     try {
+       const approval = promptAirlockApproval.configured();
+       const owner = await approval?.session(req);
+       const { addedConvo, agent_id, chatProjectId, compact, isContinued, isRegenerate, isTemporary } =
+         req.body;
+-      if (!owner || req.params.endpoint !== promptAirlockApproval.endpoint ||
++      if (!owner || req.params.endpoint !== req.body.endpoint ||
+           typeof req.body.clientRequestId !== 'string' ||
+           !/^[a-f0-9-]{36}$/.test(req.body.clientRequestId) ||
+           addedConvo || agent_id || chatProjectId || compact || isContinued || isRegenerate ||
+diff --git a/api/server/routes/keys.js b/api/server/routes/keys.js
+index 7622f5a..9f37785 100644
+--- a/api/server/routes/keys.js
++++ b/api/server/routes/keys.js
+@@ -9,12 +9,30 @@ router.put('/', requireJwtAuth, configMiddleware, async (req, res) => {
+     return res.status(400).send({ error: 'Invalid request body.' });
+   }
+   const { name, value, expiresAt } = req.body;
++  const personal = typeof name === 'string' && name.startsWith('Prompt Airlock Personal ');
++  let stored = value;
++  if (personal) {
++    if (process.env.PROMPT_AIRLOCK_PERSONAL !== '1' || req.user.provider !== 'local' ||
++        req.get('sec-fetch-site') !== 'same-origin' || req.get('origin') !== process.env.DOMAIN_CLIENT ||
++        typeof value !== 'string' || value.length > 2200) {
++      return res.status(403).end();
++    }
++    try {
++      const secret = JSON.parse(value);
++      if (Object.keys(secret ?? {}).length !== 1 || typeof secret.apiKey !== 'string' ||
++          !/^[!-~]{8,2048}$/.test(secret.apiKey) || /[\r\n]/.test(secret.apiKey)) return res.status(400).end();
++      const { sealKey } = require('../services/Endpoints/agents/personal-provider.cjs');
++      stored = JSON.stringify({ sealed: sealKey(req.user.id, name, secret.apiKey) });
++    } catch {
++      return res.status(400).end();
++    }
++  }
+   await updateUserKey({
+     userId: req.user.id,
+     name,
+-    value,
++    value: stored,
+     expiresAt,
+-    writeFormat: req.config?.credentials?.writeFormat,
++    writeFormat: personal ? 'v3' : req.config?.credentials?.writeFormat,
+   });
+   res.status(201).send();
+ });
+diff --git a/api/server/services/Config/loadConfigModels.js b/api/server/services/Config/loadConfigModels.js
+index 3134f94..3633df6 100644
+--- a/api/server/services/Config/loadConfigModels.js
++++ b/api/server/services/Config/loadConfigModels.js
+@@ -1,7 +1,7 @@
+ const { createLoadConfigModels, fetchModels } = require('@librechat/api');
+ const { getAppConfig } = require('./app');
+ const db = require('~/models');
+-const { endpoint, readModelRoutes } = require('../Endpoints/agents/promptAirlockApproval');
++const { endpoint, readModelRoutes, configuredPersonal, isPersonal } = require('../Endpoints/agents/promptAirlockApproval');
+ 
+ const loadConfigModels = createLoadConfigModels({
+   getAppConfig,
+@@ -10,14 +10,24 @@ const loadConfigModels = createLoadConfigModels({
+ });
+ 
+ module.exports = async (req, requestedEndpoint) => {
+-  const base = await loadConfigModels(req, requestedEndpoint);
++  const base = { ...await loadConfigModels(req, requestedEndpoint) };
++  // 개인 모델 목록은 로그인 사용자 기준으로 매번 불러오며 공용 카탈로그에는 저장하지 않는다.
++  for (const name of new Set([...Object.keys(base), requestedEndpoint].filter(isPersonal))) {
++    base[name] = [];
++    if (req.user?.provider !== 'local') continue;
++    try {
++      const personal = configuredPersonal();
++      if (personal) base[name] = await personal.list(req.user.id, name);
++    } catch {}
++  }
+   const file = process.env.PROMPT_AIRLOCK_MODEL_ROUTES_FILE;
+   if (file === undefined || (requestedEndpoint && requestedEndpoint !== endpoint)) {
+     return base;
+   }
+   let models = [];
+   try {
+-    if (req.user?.id === process.env.PROMPT_AIRLOCK_APPROVAL_USER_ID) {
++    if (req.user?.id && (req.user.id === process.env.PROMPT_AIRLOCK_APPROVAL_USER_ID ||
++      (process.env.PROMPT_AIRLOCK_PERSONAL === '1' && req.user.provider === 'local'))) {
+       models = [...readModelRoutes(file).keys()];
+     }
+   } catch {}
+diff --git a/api/server/services/Endpoints/agents/initialize.js b/api/server/services/Endpoints/agents/initialize.js
+index 308d922..efdad91 100644
+--- a/api/server/services/Endpoints/agents/initialize.js
++++ b/api/server/services/Endpoints/agents/initialize.js
+@@ -2189,7 +2189,7 @@ function createInitializeClient(dependencies = {}) {
+               const model = agent.model_parameters.model;
+               const configuration = agent.model_parameters.configuration;
+               if (isResume || !isEphemeralAgentId(agent.id) ||
+-                  agent.endpoint !== 'Prompt Airlock Approval' || !approval.hasModel(model) ||
++                  agent.endpoint !== req.body.endpoint || !approval.hasModel(model, agent.endpoint) ||
+                   configuration?.baseURL !== 'https://prompt-airlock-approval.invalid/v1' ||
+                   client.agentConfigs?.size || agent.tools?.length || agent.toolDefinitions?.length ||
+                   !req._resumableStreamId || !requestBody?.conversationId || !signal) {
+@@ -2213,6 +2213,7 @@ function createInitializeClient(dependencies = {}) {
+                   streamId: req._resumableStreamId,
+                   createdAt: jobCreatedAt,
+                   model,
++                  chosenEndpoint: agent.endpoint,
+                   signal,
+                 }),
+               };
+diff --git a/api/server/services/Endpoints/agents/promptAirlockApproval.js b/api/server/services/Endpoints/agents/promptAirlockApproval.js
+index 3036632..c6cae6c 100644
+--- a/api/server/services/Endpoints/agents/promptAirlockApproval.js
++++ b/api/server/services/Endpoints/agents/promptAirlockApproval.js
+@@ -5,6 +5,8 @@ const { performance } = require('node:perf_hooks');
+ 
+ const endpoint = 'Prompt Airlock Approval';
+ const wireURL = 'https://prompt-airlock-approval.invalid/v1/chat/completions';
++const personalPrefix = 'Prompt Airlock Personal ';
++const isPersonal = (name) => typeof name === 'string' && name.startsWith(personalPrefix);
+ const chat = '/v1/chat/completions';
+ const approve = '/v1/confirmations/approve';
+ const lifetime = 300_000;
+@@ -176,11 +178,12 @@ function supportedBody(raw, model) {
+ }
+ 
+ function createApproval({ origin, webOrigin, user, post, findSession, getJob,
+-  routes, connect, now = () => performance.now() }) {
+-  let pending;
+-  let busy = false;
++  routes, connect, personal, personalOrigin, shared = false, now = () => performance.now() }) {
++  const pending = new Map();
++  const busy = new Set();
+   const quietUntil = new Map();
+-  function hasModel(model) {
++  function hasModel(model, chosenEndpoint = endpoint) {
++    if (isPersonal(chosenEndpoint)) return personal?.hasModel(chosenEndpoint, model) === true;
+     try {
+       return routes ? routes().has(model) : model === 'prompt-airlock';
+     } catch {
+@@ -189,13 +192,13 @@ function createApproval({ origin, webOrigin, user, post, findSession, getJob,
+   }
+ 
+   async function session(req) {
+-    if (req.authStrategy !== 'jwt' || req.user?.id !== user || req.user.provider !== 'local' ||
++    if (req.authStrategy !== 'jwt' || !req.user?.id || (!shared && req.user.id !== user) || req.user.provider !== 'local' ||
+         !req.cookies?.refreshToken || req.get('sec-fetch-site') !== 'same-origin' ||
+         (req.method === 'POST' && req.get('origin') !== webOrigin)) {
+       return;
+     }
+     try {
+-      const value = await findSession({ userId: user, refreshToken: req.cookies.refreshToken });
++      const value = await findSession({ userId: req.user.id, refreshToken: req.cookies.refreshToken });
+       return value?._id?.toString();
+     } catch {
+       return;
+@@ -205,7 +208,7 @@ function createApproval({ origin, webOrigin, user, post, findSession, getJob,
+   async function current(scope, requireSubscriber = true) {
+     const job = await getJob(scope.streamId);
+     return job && job.status === 'running' && job.createdAt === scope.createdAt &&
+-      job.metadata.userId === user && job.metadata.conversationId === scope.conversationId &&
++      job.metadata.userId === scope.userId && job.metadata.conversationId === scope.conversationId &&
+       job.metadata.userMessage?.messageId === scope.messageId &&
+       (!requireSubscriber || job.emitter.listenerCount() > 0) && !job.abortController.signal.aborted;
+   }
+@@ -213,11 +216,11 @@ function createApproval({ origin, webOrigin, user, post, findSession, getJob,
+   async function action(req, res) {
+     res.set('Cache-Control', 'no-store');
+     const owner = await session(req);
+-    const item = pending;
++    const item = pending.get(req.user?.id);
+     const { conversationId, turnId, id, action } = req.method === 'GET' ? req.query : req.body ?? {};
+     if (!owner || !item || item.owner !== owner || item.scope.conversationId !== conversationId ||
+         item.scope.turnId !== turnId || !await current(item.scope) ||
+-        pending !== item || item.signal.aborted || now() >= item.deadline) {
++        pending.get(req.user.id) !== item || item.signal.aborted || now() >= item.deadline) {
+       return res.status(404).end();
+     }
+     if (req.method === 'GET') {
+@@ -231,7 +234,11 @@ function createApproval({ origin, webOrigin, user, post, findSession, getJob,
+     return res.status(204).end();
+   }
+ 
+-  function transport({ req, owner, conversationId, streamId, createdAt, model, signal }) {
++  function transport({ req, owner, conversationId, streamId, createdAt, model, signal,
++    chosenEndpoint = endpoint }) {
++    const userId = req.user.id;
++    const individual = isPersonal(chosenEndpoint);
++    if (individual ? !personal : !shared && userId !== user) throw new Error('Unsupported gateway route');
+     const turnId = req.body.clientRequestId;
+     let used = false;
+     return async (url, init) => {
+@@ -243,43 +250,56 @@ function createApproval({ origin, webOrigin, user, post, findSession, getJob,
+       const korean = req.acceptsLanguages(['ko', 'en']) === 'ko';
+       const local = (state) => localReply(state, model, korean);
+       // 재시작 직전에 승인된 요청의 만료 시간 동안은 새 전송을 받지 않는다.
+-      if (busy || now() < lifetime) {
++      if (busy.has(userId) || now() < lifetime) {
+         return local('unavailable');
+       }
+       if (!supportedBody(init.body, 'prompt-airlock')) {
+         throw new Error('Unsupported gateway request');
+       }
+       const job = await getJob(streamId);
+-      const scope = { streamId, createdAt, conversationId, turnId, messageId: job?.metadata.userMessage?.messageId };
++      const scope = { userId, streamId, createdAt, conversationId, turnId, messageId: job?.metadata.userMessage?.messageId };
+       if (!scope.messageId || !await current(scope, false) || await session(req) !== owner ||
+-          signal.aborted || busy || now() < lifetime) {
++          signal.aborted || busy.has(userId) || now() < lifetime) {
+         return local('unavailable');
+       }
+       let selectedOrigin;
+       let send;
+       try {
+-        selectedOrigin = routes ? routes().get(model) : origin;
++        selectedOrigin = individual ? personalOrigin : routes ? routes().get(model) : origin;
+         if (!selectedOrigin) return local('unavailable');
+-        send = routes ? connect(selectedOrigin) : post;
++        send = individual || routes ? connect(selectedOrigin) : post;
+       } catch {
+         return local('unavailable');
+       }
+-      if (now() < (quietUntil.get(selectedOrigin) ?? 0)) return local('approval_unresolved');
+-      quietUntil.delete(selectedOrigin);
++      const quietKey = userId + ':' + selectedOrigin;
++      if (now() < (quietUntil.get(quietKey) ?? 0)) return local('approval_unresolved');
++      quietUntil.delete(quietKey);
+       // 목록 갱신으로 제거되거나 경로가 바뀐 모델은 승인과 재전송을 중단한다.
+       const sendToSelected = (path, payload, requestSignal) => {
+-        if (routes && routes().get(model) !== selectedOrigin) {
++        if (!individual && routes && routes().get(model) !== selectedOrigin) {
+           throw new Error('Prompt Airlock model route changed');
+         }
+         return send(path, payload, requestSignal);
+       };
+       const prefix = selectedOrigin + '/console/confirm?token=';
+-      const body = Buffer.from(init.body);
++      let body;
++      let grant;
+       const disconnected = new AbortController();
+       const liveSignal = AbortSignal.any([signal, disconnected.signal, ...(init.signal ? [init.signal] : [])]);
+       const deadline = now() + lifetime;
+-      busy = true;
++      busy.add(userId);
+       try {
++        if (individual) {
++          grant = await personal.reserve(userId, chosenEndpoint, model);
++          if (!grant || liveSignal.aborted || await session(req) !== owner ||
++              !await current(scope, false)) return local('unavailable');
++          body = Buffer.from(JSON.stringify({ ...JSON.parse(init.body), model: grant }));
++        } else if (shared) {
++          // 공용 서비스의 승인도 계정 간 같은 본문으로 이어지지 않게 요청마다 새 표지를 넣는다.
++          body = Buffer.from(JSON.stringify({ ...JSON.parse(init.body), model: 'pa-' + randomUUID().replaceAll('-', '') }));
++        } else {
++          body = Buffer.from(init.body);
++        }
+         job.emitter.on('allSubscribersLeft', () => disconnected.abort());
+         const first = await sendToSelected(chat, body, liveSignal);
+         const decision = classify(first, prefix);
+@@ -299,10 +319,10 @@ function createApproval({ origin, webOrigin, user, post, findSession, getJob,
+           function settle(value) {
+             clearTimeout(timer);
+             liveSignal.removeEventListener('abort', expire);
+-            pending = undefined;
++            pending.delete(userId);
+             resolve(value);
+           }
+-          pending = { owner, scope, id: randomUUID(), settle, deadline, signal: liveSignal };
++          pending.set(userId, { owner, scope, id: randomUUID(), settle, deadline, signal: liveSignal });
+           liveSignal.addEventListener('abort', expire, { once: true });
+         });
+         if (choice.action !== 'approve') {
+@@ -314,7 +334,7 @@ function createApproval({ origin, webOrigin, user, post, findSession, getJob,
+           return local('unavailable');
+         }
+         // 결과가 불분명하면 표지가 만료될 때까지 같은 게이트웨이로 새 요청을 보내지 않는다.
+-        quietUntil.set(selectedOrigin, received + lifetime);
++        quietUntil.set(quietKey, received + lifetime);
+         const approval = await sendToSelected(approve, Buffer.from(JSON.stringify({ token: decision.token })), liveSignal);
+         if (approval.status !== 200 || approval.data?.approved !== true || !await canReplay()) {
+           return local('unavailable');
+@@ -323,20 +343,21 @@ function createApproval({ origin, webOrigin, user, post, findSession, getJob,
+         const final = classify(replay, prefix).state;
+         if (final === 'rate_limited' || final === 'provider_auth') {
+           // 게이트웨이가 표지를 소모한 뒤 받은 제공자의 명시적 거절이다.
+-          quietUntil.delete(selectedOrigin);
++          quietUntil.delete(quietKey);
+           return local(final);
+         }
+         if (final !== 'complete') {
+           return local(['blocked', 'unsupported_input', 'provider_timeout', 'interrupted'].includes(final)
+             ? final : 'delivery_unknown');
+         }
+-        quietUntil.delete(selectedOrigin);
++        quietUntil.delete(quietKey);
+         return new Response(replay.raw, { headers: jsonHeaders });
+       } catch {
+         return local(liveSignal.aborted ? 'interrupted' : 'delivery_unknown');
+       } finally {
+-        body.fill(0);
+-        busy = false;
++        body?.fill(0);
++        if (grant) personal.release(grant);
++        busy.delete(userId);
+       }
+     };
+   }
+@@ -344,6 +365,29 @@ function createApproval({ origin, webOrigin, user, post, findSession, getJob,
+   return { session, action, transport, hasModel };
+ }
+ 
++function configuredPersonal() {
++  if (process.env.PROMPT_AIRLOCK_PERSONAL !== '1') return;
++  const { getUserKey } = require('~/models');
++  const { models } = require('mongoose');
++  const { buildNonStreamingResponse } = require('@librechat/api');
++  const { configured, openKey } = require('./personal-provider.cjs');
++  const example = buildNonStreamingResponse({ requestId: 'local', model: 'sample', created: 0 },
++    'probe', '', new Map(), undefined);
++  const readKey = async ({ userId, name }) => {
++    const revision = async () => {
++      const rows = await models.Key.find({ userId, name }).limit(2).lean();
++      if (rows.length !== 1 || rows[0].tenantId != null ||
++          (rows[0].expiresAt && new Date(rows[0].expiresAt).getTime() <= Date.now())) return;
++      return rows[0]._id.toString() + ':' + rows[0].value;
++    };
++    const before = await revision();
++    if (!before) return;
++    const parsed = JSON.parse(await getUserKey({ userId, name }));
++    return await revision() === before ? { apiKey: openKey(userId, name, parsed.sealed), revision: before } : undefined;
++  };
++  return configured(readKey, example.choices[0].message.role);
++}
++
+ let singleton;
+ function configured() {
+   if (process.env.PROMPT_AIRLOCK_IN_APP_APPROVAL !== '1') {
+@@ -361,7 +405,8 @@ function configured() {
+     const app = new URL(webOrigin);
+     if ((gate && (gate.origin !== origin || gate.protocol !== 'https:' || gate.hostname !== '127.0.0.1' || gate.port === '0')) ||
+         app.origin !== webOrigin || !['http:', 'https:'].includes(app.protocol) ||
+-        !['localhost', '127.0.0.1'].includes(app.hostname) || !/^[a-f0-9]{24}$/.test(user)) {
++        !['localhost', '127.0.0.1'].includes(app.hostname) ||
++        (process.env.PROMPT_AIRLOCK_PERSONAL !== '1' && !/^[a-f0-9]{24}$/.test(user))) {
+       throw new Error('invalid config');
+     }
+     const ca = readFileSync(process.env.PROMPT_AIRLOCK_GATEWAY_CA_FILE);
+@@ -371,7 +416,14 @@ function configured() {
+     }
+     const { GenerationJobManager } = require('@librechat/api');
+     const { findSession } = require('~/models');
++    const shared = process.env.PROMPT_AIRLOCK_PERSONAL === '1';
++    let personal;
++    const personalOrigin = process.env.PROMPT_AIRLOCK_PERSONAL_GATEWAY_ORIGIN;
++    if (shared && isLocalOrigin(personalOrigin) && personalOrigin !== origin) {
++      try { personal = configuredPersonal(); } catch {}
++    }
+     singleton = createApproval({
++      personal, personalOrigin, shared,
+       origin, webOrigin, user, findSession,
+       post: routesFile === undefined ? gatewayTransport(origin, ca, token) : undefined,
+       routes: routesFile === undefined ? undefined : () => readModelRoutes(routesFile),
+@@ -384,4 +436,4 @@ function configured() {
+   }
+ }
+ 
+-module.exports = { endpoint, configured, createApproval, readModelRoutes };
++module.exports = { configuredPersonal, isPersonal, endpoint, configured, createApproval, readModelRoutes };
+diff --git a/client/src/components/Chat/ChatView.tsx b/client/src/components/Chat/ChatView.tsx
+index a71caa3..56ab256 100644
+--- a/client/src/components/Chat/ChatView.tsx
++++ b/client/src/components/Chat/ChatView.tsx
+@@ -197,7 +197,8 @@ function ChatViewPane({
+                             renderComposer={({ isLanding, footerBelow, project, placeholder }) => (
+                               /* Typing a first message is the cue that the list is next. */
+                               <div className="contents" onFocusCapture={warmMessages}>
+-                                {chat.conversation?.endpoint === 'Prompt Airlock Approval' && (
++                                {(chat.conversation?.endpoint === 'Prompt Airlock Approval' ||
++                                  chat.conversation?.endpoint?.startsWith('Prompt Airlock Personal ')) && (
+                                   <PromptAirlockApproval
+                                     key={approvalConversationId}
+                                     conversationId={approvalConversationId ?? undefined}
+diff --git a/packages/api/src/endpoints/custom/initialize.ts b/packages/api/src/endpoints/custom/initialize.ts
+index 3efd109..e7919b3 100644
+--- a/packages/api/src/endpoints/custom/initialize.ts
++++ b/packages/api/src/endpoints/custom/initialize.ts
+@@ -200,13 +200,15 @@ export async function initializeCustom(
+     throw new Error(`Config not found for the ${endpoint} custom endpoint.`);
+   }
+ 
+-  const CUSTOM_API_KEY = extractEnvVariable(configuredEndpoint.apiKey ?? '');
++  const personalEndpoint = endpoint.startsWith('Prompt Airlock Personal ');
++  const CUSTOM_API_KEY = personalEndpoint ? 'unused' : extractEnvVariable(configuredEndpoint.apiKey ?? '');
+   const CUSTOM_BASE_URL = extractEnvVariable(configuredEndpoint.baseURL ?? '');
+ 
+-  const approvalEndpoint = endpoint === 'Prompt Airlock Approval';
++  const approvalEndpoint = endpoint === 'Prompt Airlock Approval' || personalEndpoint;
+   if (approvalEndpoint && (
+     process.env.PROMPT_AIRLOCK_IN_APP_APPROVAL !== '1' ||
+     CUSTOM_API_KEY !== 'unused' ||
++    (personalEndpoint && (process.env.PROMPT_AIRLOCK_PERSONAL !== '1' || configuredEndpoint.apiKey !== 'user_provided')) ||
+     CUSTOM_BASE_URL !== 'https://prompt-airlock-approval.invalid/v1' ||
+     configuredEndpoint.provider != null || configuredEndpoint.models?.fetch ||
+     configuredEndpoint.directEndpoint || configuredEndpoint.titleConvo !== false
+diff --git a/packages/chat/src/components/messages/MessagesView.tsx b/packages/chat/src/components/messages/MessagesView.tsx
+index 9671c80..ba394d6 100644
+--- a/packages/chat/src/components/messages/MessagesView.tsx
++++ b/packages/chat/src/components/messages/MessagesView.tsx
+@@ -129,7 +129,8 @@ export default function MessagesView({
+   } = useChatContext();
+   const conversationId = conversation?.conversationId;
+   useEffect(() => {
+-    if (conversation?.endpoint !== 'Prompt Airlock Approval') {
++    if (conversation?.endpoint !== 'Prompt Airlock Approval' &&
++        !conversation?.endpoint?.startsWith('Prompt Airlock Personal ')) {
+       return;
+     }
+     const edit = (event: Event) => {

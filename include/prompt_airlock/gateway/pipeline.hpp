@@ -95,7 +95,7 @@ public:
              std::chrono::milliseconds time_limit = request_time_limit, SentenceCheck sentence = {},
              std::filesystem::path extractor = {},
              ProviderProtocol protocol = ProviderProtocol::ChatCompletions,
-             unsigned rate_limit_retries = default_rate_limit_retries);
+             unsigned rate_limit_retries = default_rate_limit_retries, bool personal_broker = false);
 
     // audit 가 있으면 요청 결과와 외부 전송 이력을 남긴다. 기록하지 못하면 거절한다(ADR 0021).
     // 처리 중 요청이 in_flight_limit 에 닿아 있으면 아무 단계도 거치지 않고 503 overloaded 로 끝낸다.
@@ -143,6 +143,7 @@ private:
     std::filesystem::path extractor_;
     ProviderProtocol protocol_;
     unsigned rate_limit_retries_;
+    bool personal_broker_;
     mutable ConfirmLedger confirms_;
     mutable std::atomic<std::size_t> in_flight_{0};
 };

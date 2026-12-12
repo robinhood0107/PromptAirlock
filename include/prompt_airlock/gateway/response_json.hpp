@@ -1,5 +1,5 @@
 // provider 응답 읽기와 클라이언트 응답 만들기(ADR 0017, 0020).
-// 설정된 규격의 한 텍스트 결과·종료 상태·usage 만 읽고, 클라이언트 응답은 새로 만든다.
+// 설정된 규격에서 첫 답변의 텍스트 조각·종료 상태·usage만 읽고, 클라이언트 응답은 새로 만든다.
 #pragma once
 
 #include <cstdint>
@@ -27,7 +27,7 @@ struct ProviderAnswer {
 
 enum class AnswerError : std::uint8_t {
     Malformed,  // JSON 오류, 중복 키, 깊이 초과, content 없음, 역할이 다름
-    Forbidden,  // tool_calls·function_call·audio·images·logprobs 가 값을 가짐
+    Forbidden,  // 표시할 텍스트가 없는 비텍스트 응답 또는 허용할 수 없는 응답 구조
 };
 
 [[nodiscard]] std::expected<ProviderAnswer, AnswerError> parse_provider_answer(

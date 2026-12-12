@@ -1,0 +1,50 @@
+version: "1.3.19"
+interface:
+  modelSelect: true
+endpoints:
+  agents:
+    disableBuilder: true
+    capabilities: []
+  custom:
+    - &central
+      name: Prompt Airlock Approval
+      apiKey: unused
+      baseURL: 'https://prompt-airlock-approval.invalid/v1'
+      models:
+        default: [prompt-airlock]
+        fetch: false
+      titleConvo: false
+      dropParams: [stream, user, frequency_penalty, presence_penalty, useResponsesApi]
+    - &personal
+      <<: *central
+      name: Prompt Airlock Personal Chat
+      apiKey: user_provided
+    - <<: *personal
+      name: Prompt Airlock Personal Content
+    - <<: *personal
+      name: Prompt Airlock Personal Messages
+    - <<: *personal
+      name: Prompt Airlock Personal Cloud
+modelSpecs:
+  prioritize: false
+  enforce: false
+  list:
+    - name: prompt-airlock-approval
+      label: Prompt Airlock Approval
+      default: true
+      preset:
+        endpoint: Prompt Airlock Approval
+        model: prompt-airlock
+        disableStreaming: true
+summarization:
+  enabled: false
+memory:
+  disabled: true
+fileConfig:
+  endpoints:
+    custom:
+      defaultLLMDeliveryPath:
+        fallback: provider
+      supportedMimeTypes:
+        - '^text/plain$'
+        - '^application/(pdf|x-hwp|haansofthwp|haansofthwpx|vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet))$'

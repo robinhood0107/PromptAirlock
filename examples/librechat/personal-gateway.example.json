@@ -1,0 +1,26 @@
+{
+  "listen": {
+    "address": "127.0.0.1",
+    "port": 18745,
+    "certificate_chain": "certs/server.pem",
+    "private_key": "certs/server.key"
+  },
+  "provider": {
+    "url": "https://127.0.0.1:18746/v1/chat/completions",
+    "credential_file": "secrets/broker.bin",
+    "trust_file": "certs/ca.pem",
+    "model": "personal",
+    "protocol": "chat_completions",
+    "rate_limit_retries": 0,
+    "personal_broker": true
+  },
+  "origins": [
+    {
+      "name": "librechat-personal",
+      "token_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "grade_policy": "o-only"
+    }
+  ],
+  "internal_terms": [],
+  "compat": { "chat_app": true }
+}

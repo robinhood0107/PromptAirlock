@@ -70,6 +70,20 @@ void expect_error(const json& j, ConfigProblem problem, const std::string& field
     EXPECT_EQ(config.error().field, field);
 }
 
+TEST(GatewayConfig, PersonalBrokerRequiresDedicatedLoopbackAndNoRetry) {
+    auto j = valid();
+    auto& provider = j["provider"];
+    provider["personal_broker"] = true;
+    expect_error(j, ConfigProblem::InvalidValue, "provider.personal_broker");
+    provider["rate_limit_retries"] = 0;
+    ASSERT_TRUE(parse(j));
+    provider["url"] = "https://provider.example.test/v1/chat/completions";
+    expect_error(j, ConfigProblem::InvalidValue, "provider.personal_broker");
+    provider["url"] = "https://127.0.0.1:9443/v1/chat/completions";
+    provider.erase("trust_file");
+    expect_error(j, ConfigProblem::InvalidValue, "provider.personal_broker");
+}
+
 struct ConfigFileFixture {
     std::filesystem::path directory = std::filesystem::temp_directory_path() /
         ("pa-origin-file-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

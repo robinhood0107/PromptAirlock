@@ -343,6 +343,49 @@ TEST_F(GatewayPipeline, UnsupportedAdapterSemanticsFailBeforeProviderCall) {
     EXPECT_TRUE(sent_.empty());
 }
 
+TEST_F(GatewayPipeline, ChatRestoresSplitTokenWithoutKeepingAudioInAudit) {
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("pa-chat-output-parts-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto log = prompt_airlock::audit::AuditLog::open(dir, std::chrono::days(365));
+    ASSERT_TRUE(log);
+    const auto split_answer = [](std::string first, std::string last) {
+        return json{{"choices", json::array({{{"message", {
+            {"role", gw::detail::role_name(core::MessageRole::Model)},
+            {"content", json::array({{{"type", "text"}, {"text", std::move(first)}},
+                                     {{"type", "audio"}, {"data", "synthetic-excluded-audio"}},
+                                     {{"type", "text"}, {"text", std::move(last)}}})}}}}})}}.dump();
+    };
+    answer_ = [&split_answer](const std::string& sent) {
+        const auto token = first_token(sent);
+        const auto middle = token.size() / 2;
+        return split_answer(token.substr(0, middle), token.substr(middle));
+    };
+    const auto pipeline = make(detectors_, gw::pipeline_in_flight_limit, gw::request_time_limit, {}, log->get());
+    const auto reply = run(pipeline, ask("연락처 010-2345-6789"));
+    EXPECT_EQ(reply.status, 200u);
+    EXPECT_EQ(json::parse(reply.body)["choices"][0]["message"]["content"], "010-2345-6789");
+    EXPECT_EQ(reply.body.find("synthetic-excluded-audio"), std::string::npos);
+    EXPECT_EQ(sent_.size(), 1u);
+    answer_ = [&split_answer](const std::string&) { return split_answer("주민번호 900101-", "1234567"); };
+    const auto rejected = run(pipeline, ask("일반 업무 문의"));
+    EXPECT_EQ(code_of(rejected), "response_blocked_value");
+
+    log->reset();
+    int audited_answers = 0;
+    for (const auto& file : std::filesystem::directory_iterator(dir)) {
+        if (file.path().extension() != ".jsonl") continue;
+        std::ifstream input(file.path());
+        for (std::string line; std::getline(input, line);) {
+            if (json::parse(line)["kind"] == "egress_answer") ++audited_answers;
+            EXPECT_EQ(line.find("synthetic-excluded-audio"), std::string::npos);
+            EXPECT_EQ(line.find("010-2345-6789"), std::string::npos);
+            EXPECT_EQ(line.find("900101-1234567"), std::string::npos);
+        }
+    }
+    EXPECT_EQ(audited_answers, 1);
+    std::filesystem::remove_all(dir);
+}
+
 TEST_F(GatewayPipeline, AdapterAuditKeepsOnlyOutputCheckedText) {
     const auto dir = std::filesystem::temp_directory_path() /
                      ("pa-adapter-audit-" +
@@ -350,11 +393,22 @@ TEST_F(GatewayPipeline, AdapterAuditKeepsOnlyOutputCheckedText) {
     auto log = prompt_airlock::audit::AuditLog::open(dir, std::chrono::days(365));
     ASSERT_TRUE(log);
     answer_ = [](const std::string&) {
-        return R"({"metadata":"private-upstream-detail","candidates":[{"content":{"role":"model","parts":[{"text":"확인"}]},"finishReason":"STOP"}]})";
+        return R"({"metadata":"private-upstream-detail","candidates":[{"content":{"role":"model","parts":[)"
+               R"({"text":"private-thought-summary","thought":true},)"
+               R"({"text":"private-code-plan"},{"executableCode":{"code":"private-code-body"}},)"
+               R"({"codeExecutionResult":{"output":"private-code-result"}},)"
+               R"({"text":"확인","thoughtSignature":"c2lnbmF0dXJlLW11c3Qtbm90LWxlYWs=",)"
+               R"("futureMetadata":{"text":"private-part-detail"}}]},"finishReason":"STOP"}]})";
     };
     const auto pipeline = make(detectors_, gw::pipeline_in_flight_limit, gw::request_time_limit, {}, log->get(), {},
                                gw::ProviderProtocol::GenerateContent);
-    EXPECT_EQ(run(pipeline, ask("일반 업무 문의")).status, 200u);
+    const auto accepted = run(pipeline, ask("일반 업무 문의"));
+    EXPECT_EQ(accepted.status, 200u);
+    EXPECT_EQ(json::parse(accepted.body)["choices"][0]["message"]["content"], "확인");
+    EXPECT_EQ(accepted.body.find("c2lnbmF0dXJlLW11c3Qtbm90LWxlYWs="), std::string::npos);
+    EXPECT_EQ(accepted.body.find("private-part-detail"), std::string::npos);
+    EXPECT_EQ(accepted.body.find("private-thought-summary"), std::string::npos);
+    EXPECT_EQ(accepted.body.find("private-code-"), std::string::npos);
 
     answer_ = [](const std::string&) {
         return R"({"candidates":[{"content":{"role":"model","parts":[{"text":"주민번호 900101-1234567"}]},"finishReason":"STOP"}]})";
@@ -378,6 +432,10 @@ TEST_F(GatewayPipeline, AdapterAuditKeepsOnlyOutputCheckedText) {
     EXPECT_EQ(answer_records, 1);
     EXPECT_NE(audit_text.find("확인"), std::string::npos);
     EXPECT_EQ(audit_text.find("private-upstream-detail"), std::string::npos);
+    EXPECT_EQ(audit_text.find("c2lnbmF0dXJlLW11c3Qtbm90LWxlYWs="), std::string::npos);
+    EXPECT_EQ(audit_text.find("private-part-detail"), std::string::npos);
+    EXPECT_EQ(audit_text.find("private-thought-summary"), std::string::npos);
+    EXPECT_EQ(audit_text.find("private-code-"), std::string::npos);
     EXPECT_EQ(audit_text.find("900101-1234567"), std::string::npos);
     std::filesystem::remove_all(dir);
 }
@@ -1130,8 +1188,8 @@ TEST_F(GatewayPipeline, ResponseChecksRejectUnsafeAnswers) {
               core::reason_code_name(core::ReasonCode::ResponseActiveContent));
     EXPECT_EQ(code([](const std::string&) { return answer_with("[x](JavaScript:alert(1))"); }),
               core::reason_code_name(core::ReasonCode::ResponseActiveContent));
-    // 도구 호출이 담긴 답
-    EXPECT_EQ(code([](const std::string&) { return answer_with("x", {{"tool_calls", json::array({{{"id", "c"}}})}}); }),
+    // 도구 호출만 있고 표시할 텍스트가 없는 답
+    EXPECT_EQ(code([](const std::string&) { return answer_with("", {{"tool_calls", json::array({{{"id", "c"}}})}}); }),
               "provider_error");
 }
 

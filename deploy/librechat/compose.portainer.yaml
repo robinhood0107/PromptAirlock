@@ -1,0 +1,324 @@
+# Portainer의 Docker Standalone 환경에서 사용하는 단일 스택입니다.
+services:
+  api:
+    image: librechat/librechat:v0.8.9
+    restart: unless-stopped
+    ports:
+      - "${PA_WEB_BIND_IP:-127.0.0.1}:${PA_WEB_PORT:-3080}:${PA_WEB_PORT:-3080}"
+    depends_on:
+      mongodb: {condition: service_healthy}
+      gateway-config: {condition: service_completed_successfully}
+    environment:
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
+      DOMAIN_CLIENT: "${PA_WEB_URL:-http://${PA_WEB_BIND_IP:-127.0.0.1}:${PA_WEB_PORT:-3080}}"
+      PORT: "${PA_WEB_PORT:-3080}"
+    entrypoint: [node, /assets/app.mjs]
+    volumes:
+      - portainer_assets:/assets:ro
+      - "${PA_DATA_ROOT:-app_trust}${PA_DATA_ROOT:+/app-trust}:/run/librechat/trust:ro"
+      - "${PA_DATA_ROOT:-librechat_uploads}${PA_DATA_ROOT:+/uploads}:/app/uploads"
+
+  mongodb:
+    image: ${PA_MONGO_IMAGE:-mongo:8.0.40}
+    restart: unless-stopped
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        chown mongodb /data/db && chmod u+rwx /data/db &&
+          gosu mongodb /bin/sh -ec 'test -r /data/db && test -w /data/db && test -x /data/db' ||
+          { echo 'mongodb: cannot access /data/db as the mongodb user. Check the NAS mongo folder and its ACL.' >&2; exit 1; }
+        exec /bin/sh /assets/mongo.sh
+    depends_on:
+      gateway-config: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, /bin/sh, /assets/mongo-health.sh]
+      interval: 15s
+      timeout: ${PA_MONGO_HEALTH_TIMEOUT:-30s}
+      retries: 6
+      start_period: 60s
+    volumes:
+      - portainer_assets:/assets:ro
+      - db_auth:/db-auth:ro
+      - "${PA_DATA_ROOT:-mongodb_data}${PA_DATA_ROOT:+/mongo}:/data/db"
+
+  gateway:
+    image: pjjpjj111/prompt-airlock:latest
+    restart: unless-stopped
+    dns: "${PA_DNS_SERVER:-}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m
+    working_dir: /var/lib/prompt-airlock
+    depends_on:
+      gateway-config: {condition: service_completed_successfully, restart: true}
+      gateway-models: {condition: service_completed_successfully}
+      gateway-credential: {condition: service_healthy}
+    environment:
+      PA_GATEWAY_MANAGED_CONFIG: "1"
+    volumes:
+      - "${PA_DATA_ROOT:-gateway_input}${PA_DATA_ROOT:+/gateway-input}:/run/prompt-airlock:ro"
+      - type: volume
+        source: provider_credential
+        target: /run/provider-credential
+        read_only: true
+        volume: {nocopy: true}
+      - "${PA_DATA_ROOT:-gateway_models}${PA_DATA_ROOT:+/models}:/opt/prompt-airlock/share/models:ro"
+      - "${PA_DATA_ROOT:-gateway_runtime}${PA_DATA_ROOT:+/gateway-runtime}:/var/lib/prompt-airlock"
+      - "${PA_DATA_ROOT:-gateway_audit}${PA_DATA_ROOT:+/gateway-audit}:/var/lib/prompt-airlock/audit"
+    healthcheck:
+      # 전체 준비 검사는 기동 때 실행하고, 이후에는 실행 중인 프로세스와 수신 포트를 확인합니다.
+      test: ["CMD", "/bin/bash", "-ec", "test /proc/1/exe -ef /opt/prompt-airlock/bin/prompt-airlock && : > /dev/tcp/127.0.0.1/18743"]
+      interval: 15s
+      timeout: 20s
+      retries: 4
+      start_period: 30s
+
+  # 앱 계정에는 지정된 저장 경로의 최상위 디렉터리만 넘깁니다.
+  gateway-volumes:
+    image: pjjpjj111/prompt-airlock:latest
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PA_DATA_ROOT: "${PA_DATA_ROOT:-}"
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        if [ -n "$$PA_DATA_ROOT" ]; then
+          for folder in /owned/input /owned/trust /owned/runtime /owned/audit /owned/models /owned/uploads; do
+            chown 1000:1000 "$$folder" && chmod u+rwx "$$folder" ||
+              { echo "gateway-volumes: cannot set owner permissions on $$folder. Check the NAS mount and ACL." >&2; exit 1; }
+          done
+        fi
+        /bin/sh /opt/prompt-airlock/portainer/prepare.sh
+        # 현재 배포 이미지의 루프백 설정을 스택 내부 주소로 바꿉니다.
+        sed -i -e 's/@127\.0\.0\.1:27017/@mongodb:27017/' \
+          -e "s/HOST: '127\.0\.0\.1'/HOST: '0.0.0.0'/" \
+          -e "s|DOMAIN_SERVER: process.env.DOMAIN_CLIENT,|DOMAIN_SERVER: process.env.DOMAIN_CLIENT, SESSION_COOKIE_SECURE: /^http:/i.test(process.env.DOMAIN_CLIENT) ? 'false' : 'true',|" /assets/app.mjs
+        sed -i 's/--bind_ip 127\.0\.0\.1/--bind_ip_all/' /assets/mongo.sh
+        sed -i 's|https://127\.0\.0\.1:18743/v1|https://gateway:18743/v1|' /assets/librechat.yaml
+        sed -i -e "s/address: '127\.0\.0\.1'/address: '0.0.0.0'/" \
+          -e "s|'certs/server.pem'|'/run/prompt-airlock/certs/bridge/server.pem'|" \
+          -e "s|'certs/server.key'|'/run/prompt-airlock/certs/bridge/server.key'|" /assets/settings.js
+        grep -qF '@mongodb:27017' /assets/app.mjs
+        grep -qF "HOST: '0.0.0.0'" /assets/app.mjs
+        grep -qF -- '--bind_ip_all' /assets/mongo.sh
+        grep -qF 'https://gateway:18743/v1' /assets/librechat.yaml
+        grep -qF "address: '0.0.0.0'" /assets/settings.js
+        grep -qF '/run/prompt-airlock/certs/bridge/server.pem' /assets/settings.js
+    volumes:
+      - portainer_assets:/assets
+      - db_auth:/db-auth
+      - "${PA_DATA_ROOT:-gateway_input}${PA_DATA_ROOT:+/gateway-input}:/owned/input"
+      - "${PA_DATA_ROOT:-app_trust}${PA_DATA_ROOT:+/app-trust}:/owned/trust"
+      - "${PA_DATA_ROOT:-gateway_runtime}${PA_DATA_ROOT:+/gateway-runtime}:/owned/runtime"
+      - "${PA_DATA_ROOT:-gateway_audit}${PA_DATA_ROOT:+/gateway-audit}:/owned/audit"
+      - "${PA_DATA_ROOT:-gateway_models}${PA_DATA_ROOT:+/models}:/owned/models"
+      - "${PA_DATA_ROOT:-librechat_uploads}${PA_DATA_ROOT:+/uploads}:/owned/uploads"
+
+  gateway-tls:
+    image: ${PA_MONGO_IMAGE:-mongo:8.0.40}
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      gateway-volumes: {condition: service_completed_successfully}
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        fail() { echo "gateway-tls: $$1" >&2; exit 1; }
+        command -v openssl >/dev/null || fail 'OpenSSL is missing from the MongoDB image.'
+        [ -w /seed ] && [ -x /seed ] || fail 'gateway-input must allow write and search access for UID 1000.'
+        [ -w /app-trust ] && [ -x /app-trust ] || fail 'app-trust must allow write and search access for UID 1000.'
+        umask 077
+        mkdir -p /seed/certs /seed/secrets
+        bridge=/seed/certs/bridge
+        if [ ! -e "$$bridge" ] && [ ! -L "$$bridge" ]; then
+          staged=$$(mktemp -d /seed/certs/.bridge.XXXXXX)
+          trap 'rm -f "$$staged/server.pem" "$$staged/server.key" "$$staged/ca.pem"; rmdir "$$staged"' EXIT
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+            -subj /CN=prompt-airlock -addext subjectAltName=DNS:gateway \
+            -keyout "$$staged/server.key" -out "$$staged/server.pem"
+          install -m 0644 "$$staged/server.pem" "$$staged/ca.pem"
+          mv -T "$$staged" "$$bridge"
+          trap - EXIT
+        fi
+        openssl verify -verify_hostname gateway -CAfile "$$bridge/ca.pem" "$$bridge/server.pem" >/dev/null ||
+          fail 'The bridge certificate must be valid for DNS:gateway and trusted by its CA.'
+        cert_key=$$(openssl x509 -in "$$bridge/server.pem" -pubkey -noout)
+        [ "$$cert_key" = "$$(openssl pkey -in "$$bridge/server.key" -passin pass: -pubout)" ] ||
+          fail 'The bridge certificate must match its private key.'
+        test -e /seed/certs/provider-ca.pem ||
+          install -m 0644 /etc/ssl/certs/ca-certificates.crt /seed/certs/provider-ca.pem
+        install -m 0644 "$$bridge/ca.pem" /app-trust/ca.pem
+    volumes:
+      - "${PA_DATA_ROOT:-gateway_input}${PA_DATA_ROOT:+/gateway-input}:/seed"
+      - "${PA_DATA_ROOT:-app_trust}${PA_DATA_ROOT:+/app-trust}:/app-trust"
+
+  gateway-config:
+    image: librechat/librechat:v0.8.9
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      gateway-tls: {condition: service_completed_successfully}
+    entrypoint: [node, /assets/settings.js]
+    environment:
+      PA_PROVIDER_URL: ${PA_PROVIDER_URL:?set PA_PROVIDER_URL}
+      PA_PROVIDER_MODEL: ${PA_PROVIDER_MODEL:?set PA_PROVIDER_MODEL}
+      PA_PROVIDER_PROTOCOL: ${PA_PROVIDER_PROTOCOL:-chat_completions}
+      PA_PROVIDER_CREDENTIAL_MODE: ${PA_PROVIDER_CREDENTIAL_MODE:-bearer}
+      CREDS_KEY: ${CREDS_KEY:-}
+      CREDS_IV: ${CREDS_IV:-}
+      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:-}
+      MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-}
+      PROMPT_AIRLOCK_TOKEN: ${PROMPT_AIRLOCK_TOKEN:-}
+      PA_ORIGIN_TOKEN_SHA256: ${PA_ORIGIN_TOKEN_SHA256:-}
+    volumes:
+      - portainer_assets:/assets:ro
+      - db_auth:/db-auth
+      - "${PA_DATA_ROOT:-gateway_input}${PA_DATA_ROOT:+/gateway-input}:/seed"
+      - "${PA_DATA_ROOT:-gateway_runtime}${PA_DATA_ROOT:+/gateway-runtime}:/existing:ro"
+      - "${PA_DATA_ROOT:-app_trust}${PA_DATA_ROOT:+/app-trust}:/app-trust"
+
+  gateway-credential:
+    image: librechat/librechat:v0.8.9
+    user: "1000:1000"
+    dns: "${PA_DNS_SERVER:-}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
+    restart: unless-stopped
+    depends_on:
+      gateway-config: {condition: service_completed_successfully}
+    environment:
+      PA_PROVIDER_API_KEY: "${PA_PROVIDER_API_KEY:-}"
+      PA_VERTEX_JSON: "${PA_VERTEX_JSON:-}"
+      PA_VERTEX_CLIENT_EMAIL: "${PA_VERTEX_CLIENT_EMAIL:-}"
+      PA_VERTEX_PRIVATE_KEY: "${PA_VERTEX_PRIVATE_KEY:-}"
+      PA_PROVIDER_CREDENTIAL_MODE: "${PA_PROVIDER_CREDENTIAL_MODE:-bearer}"
+    entrypoint: [node, --input-type=module, --eval]
+    command:
+      - |
+        import { accessSync, constants } from 'node:fs';
+        if (process.env.PA_VERTEX_JSON) {
+          try {
+            let account = JSON.parse(process.env.PA_VERTEX_JSON.trim());
+            if (typeof account === 'string') account = JSON.parse(account.trim());
+            if (typeof account?.private_key !== 'string') throw new Error();
+            account.private_key = account.private_key.replaceAll('\\r\\n', '\n').replaceAll('\\n', '\n');
+            process.env.PA_VERTEX_JSON = JSON.stringify(account);
+          } catch { console.error('PA_VERTEX_JSON must contain the complete service account JSON.'); process.exit(1); }
+        }
+        try { accessSync('/credentials', constants.W_OK | constants.X_OK); }
+        catch { console.error('Provider credential storage is not writable by UID 1000.'); process.exit(1); }
+        const request = globalThis.fetch;
+        const networkCodes = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ENETUNREACH', 'ETIMEDOUT',
+          'UND_ERR_CONNECT_TIMEOUT', 'CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID', 'ERR_TLS_CERT_ALTNAME_INVALID',
+          'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT']);
+        const oauthCodes = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client', 'invalid_scope', 'invalid_request']);
+        globalThis.fetch = async (...args) => {
+          let response;
+          try { response = await request(...args); }
+          catch (error) {
+            const code = error?.cause?.code;
+            console.error('Vertex OAuth connection failed:', networkCodes.has(code) ? code : error?.name === 'TimeoutError' ? 'timeout' : 'network_error');
+            throw error;
+          }
+          if (!response.ok) {
+            const body = await response.clone().json().catch(() => null);
+            console.error('Vertex OAuth rejected token request:', response.status, oauthCodes.has(body?.error) ? body.error : 'issuer_error');
+            const clockSkew = Math.round((Date.now() - Date.parse(response.headers.get('date'))) / 1000);
+            if (Math.abs(clockSkew) > 60) console.error('NAS clock differs from the OAuth server by seconds:', clockSkew);
+          }
+          return response;
+        };
+        process.argv[1] = '/assets/credential.mjs';
+        await import(process.argv[1]);
+    volumes:
+      - portainer_assets:/assets:ro
+      - type: volume
+        source: provider_credential
+        target: /credentials
+        volume: {nocopy: true}
+    healthcheck:
+      test: [CMD, node, /assets/credential.mjs, health]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 35s
+
+  # 원본 배포처에서 받을 때도 빌드와 동일한 고정 커밋과 해시를 검사합니다.
+  gateway-models:
+    image: librechat/librechat:v0.8.9
+    user: "1000:1000"
+    dns: "${PA_DNS_SERVER:-}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      gateway-volumes: {condition: service_completed_successfully}
+    environment:
+      PA_FETCH_MODELS: ${PA_FETCH_MODELS:-true}
+      PA_MODEL_BACKUP_URL: ${PA_MODEL_BACKUP_URL:-}
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        archive=/models/prompt-airlock-ner.tar.gz
+        if [ ! -f "$$archive" ] && [ -z "$$PA_MODEL_BACKUP_URL" ]; then
+          exec /bin/sh /assets/models.sh
+        fi
+        if PA_FETCH_MODELS=false /bin/sh /assets/models.sh >/dev/null 2>&1; then exit 0; fi
+        if [ ! -f "$$archive" ] && [ "$$PA_FETCH_MODELS" = true ] && /bin/sh /assets/models.sh; then exit 0; fi
+
+        stage=$$(mktemp -d /models/.backup.XXXXXX)
+        trap 'rm -rf "$$stage"' EXIT
+        if [ ! -f "$$archive" ]; then
+          case "$$PA_MODEL_BACKUP_URL" in
+            https://*) ;;
+            *) echo 'Model backup URL must use HTTPS.' >&2; exit 1 ;;
+          esac
+          archive="$$stage/prompt-airlock-ner.tar.gz"
+          wget -q -T 60 -O "$$archive" "$$PA_MODEL_BACKUP_URL" ||
+            { echo 'Model backup download failed.' >&2; exit 1; }
+        fi
+        printf '%s  %s\n' 1aca89db2cd74d4ef5afc0c9aa093423af1df862cf86cf152f1e6bf092ef0e2d "$$archive" | sha256sum -c -
+        tar -xzf "$$archive" -C "$$stage"
+        test ! -L /models/ner
+        mkdir -p /models/ner
+        for file in model.onnx tokenizer.json config.json; do
+          chmod 0644 "$$stage/ner/$$file"
+          mv -f "$$stage/ner/$$file" "/models/ner/$$file"
+        done
+        PA_FETCH_MODELS=false /bin/sh /assets/models.sh
+    volumes:
+      - portainer_assets:/assets:ro
+      - "${PA_DATA_ROOT:-gateway_models}${PA_DATA_ROOT:+/models}:/models"
+
+networks:
+  default: {}
+
+volumes:
+  portainer_assets:
+  db_auth:
+  app_trust:
+  gateway_audit:
+  gateway_input:
+  gateway_models:
+  gateway_runtime:
+  librechat_uploads:
+  mongodb_data:
+  provider_credential:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=1000,gid=1000,mode=0700,size=1m,noexec,nosuid,nodev

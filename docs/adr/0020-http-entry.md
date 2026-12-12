@@ -17,7 +17,7 @@
 
 JSON 읽기
 
-- 요청과 provider 응답은 nlohmann-json 의 SAX 방식으로 읽는다. 핸들러가 허용 필드([0017](0017-request-response-boundary.md)) 밖의 키, 중복 키, 깊이 16 초과를 만나면 즉시 읽기를 멈추고 거절한다.
+- 요청과 provider 응답은 nlohmann-json 의 SAX 방식으로 읽는다. 요청의 허용 범위와 provider 응답에서 꺼낼 필드는 [0017](0017-request-response-boundary.md)을 따른다. provider 응답에서 제외할 부가 필드의 JSON도 읽으며, 중복 키나 깊이 16 초과가 있으면 즉시 거절한다.
 - 숫자 범위 넘침(`1e400` 등)과 잘못된 UTF-8 은 라이브러리가 거절한다. 라이브러리 예외는 입구에서 값으로 바꾼다.
 - 본문 크기 상한은 HTTP 단계에서 먼저 막는다.
 
