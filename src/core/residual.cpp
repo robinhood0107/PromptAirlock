@@ -41,7 +41,7 @@ PromptDocument residual_scan_document(const ProtectedPrompt& prompt, std::string
     return PromptDocument(detail::StateAccess::key<PromptDocument>(), std::move(copies), std::move(forms), document.kind());
 }
 
-std::expected<VerifiedPrompt, Rejection> verify_residual(ProtectedPrompt prompt, const ResidualReport& report) {
+std::expected<VerifiedPrompt, Rejection> verify_residual(ProtectedPrompt&& prompt, const ResidualReport& report) {
     if (report.entities.size() > max_entities) {
         return std::unexpected(Rejection::of(ReasonCode::TooManyEntities));
     }

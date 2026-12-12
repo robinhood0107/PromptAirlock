@@ -1,6 +1,8 @@
 #pragma once
 
 #include <expected>
+#include <functional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -8,6 +10,7 @@
 #include "prompt_airlock/core/entity.hpp"
 #include "prompt_airlock/core/prompt.hpp"
 #include "prompt_airlock/core/reason.hpp"
+#include "prompt_airlock/core/token.hpp"
 
 namespace prompt_airlock::core {
 
@@ -28,7 +31,14 @@ inline constexpr std::string_view residual_scan_filler = "XXXXXXXXXX";  // 실�
 // 바꿔 넣은 자리 안에 완전히 들어간 결과는 무시(생성한 token·표지라 원문이 없다),
 // 남은 가명화·차단 대상이 있으면 ResidualFound, 인코딩 판정(judge_encoded)을 통과해야 검증 완료.
 // 인코딩 판정의 필수 관문은 여기다. Phase 5 가 더 일찍 judge_encoded 를 불러도 된다.
-[[nodiscard]] std::expected<VerifiedPrompt, Rejection> verify_residual(ProtectedPrompt prompt,
+// 검증을 통과할 때만 prompt를 다음 상태로 옮긴다.
+[[nodiscard]] std::expected<VerifiedPrompt, Rejection> verify_residual(ProtectedPrompt&& prompt,
                                                                        const ResidualReport& report);
+
+// 이전 답변에서 새로 발견한 NER 가명화 대상만 보완할 수 있다. 기존 가명과 겹치거나
+// 차단 대상 또는 인코딩 판정 실패가 있으면 보완하지 않는다.
+[[nodiscard]] std::expected<ProtectedPrompt, Rejection> protect_residual_ner(
+    const ProtectedPrompt& prompt, Rejection rejection, std::span<const EncodedFinding> encoded,
+    const std::function<std::expected<Token, ProtectionError>(EntityType, std::string_view)>& issue);
 
 }  // namespace prompt_airlock::core

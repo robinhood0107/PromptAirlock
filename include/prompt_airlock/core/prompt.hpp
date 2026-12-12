@@ -119,6 +119,7 @@ public:
     const PromptDocument& document() const&& = delete;
     [[nodiscard]] const RequestParams& params() const noexcept { return prompt_.params(); }
     [[nodiscard]] OpenGrade grade() const noexcept { return prompt_.grade(); }
+    [[nodiscard]] bool has_replacements() const noexcept { return !prompt_.replacements().empty(); }
 
 private:
     ProtectedPrompt prompt_;

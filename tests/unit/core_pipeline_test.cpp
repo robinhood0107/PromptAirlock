@@ -29,10 +29,11 @@ const std::string user_text = "가상인 과장에게 user1@example.invalid 로 
 const std::string stop_text = "가상인";
 constexpr std::size_t user_segment = 1, stop_segment = 2;
 
-pc::EntitySpan entity(std::uint32_t segment, std::string_view text, std::string_view value, EntityType type) {
+pc::EntitySpan entity(std::uint32_t segment, std::string_view text, std::string_view value, EntityType type,
+                      pc::DetectorKind detector = pc::DetectorKind::Pattern) {
     const auto begin = text.find(value);
     const auto span = *pc::ByteSpan::make(pc::Utf8ByteOffset{begin}, pc::Utf8ByteOffset{begin + value.size()});
-    return *pc::EntitySpan::make(text, pc::SegmentIndex{segment}, span, type, pc::DetectorKind::Pattern);
+    return *pc::EntitySpan::make(text, pc::SegmentIndex{segment}, span, type, detector);
 }
 
 std::vector<pc::EntitySpan> clean_detections() {
@@ -215,6 +216,64 @@ TEST(CorePipeline, EncodedTargetNeverReachesProvider) {
                                                       rrn}}};
     };
     EXPECT_EQ(rejected(scenario), ReasonCode::EncodedTarget);
+}
+
+TEST(CorePipeline, ResidualHistoryRepairKeepsExistingTokensAndRejectsIneligibleFindings) {
+    const std::string history = "가상기관 회신 주소 user1@example.invalid";
+    std::vector<pc::SensitiveText> parts;
+    parts.push_back(pc::SensitiveText::copy_of(history));
+    pc::PromptDocumentBuilder builder;
+    builder.add_message(pc::MessageRole::Model, pc::ContentForm::String, std::move(parts));
+    auto raw = pc::RawPrompt::create(*std::move(builder).build(),
+                                     *pc::RequestParams::create({}, pc::OutputTokenCap::standard()),
+                                     *pc::resolve_grade(pc::GradePolicy::OOnly, {}));
+    const std::vector detected{entity(0, history, "user1@example.invalid", EntityType::Email)};
+    pa_test::FakeVault vault(7);
+    auto protected_prompt = pc::protect(*pc::check_policy(std::move(raw), detected, pc::Policy::standard()), vault);
+    ASSERT_TRUE(protected_prompt);
+    const auto original = protected_prompt->document().segments()[0].text();
+    const auto late = entity(0, original, "가상기관", EntityType::Organization, pc::DetectorKind::Ner);
+    const auto issue = [&](EntityType type, std::string_view value) { return vault.issue(type, value); };
+    const auto repair = [&](const pc::ResidualReport& report) {
+        auto verified = pc::verify_residual(std::move(*protected_prompt), report);
+        EXPECT_FALSE(verified);
+        return pc::protect_residual_ner(*protected_prompt, verified.error(), report.encoded, issue);
+    };
+
+    const auto token_begin = protected_prompt->replacements()[0].span.begin().value();
+    const auto overlap = *pc::ByteSpan::make(pc::Utf8ByteOffset{0},
+                                            pc::Utf8ByteOffset{token_begin + pc::token_open.size()});
+    const auto overlapping = pc::EntitySpan::make(original, pc::SegmentIndex{0}, overlap, EntityType::Organization,
+                                                  pc::DetectorKind::Ner);
+    ASSERT_TRUE(overlapping);
+    EXPECT_FALSE(repair({{*overlapping}, {}}));
+    EXPECT_FALSE(repair({{late, entity(0, original, "회신", EntityType::KoreanRrn)}, {}}));
+    EXPECT_FALSE(repair({{entity(0, original, "가상기관", EntityType::Organization)}, {}}));
+    pc::EntityTypeSet encoded_types;
+    encoded_types.insert(EntityType::KoreanRrn);
+    EXPECT_FALSE(repair({{late}, {{pc::SegmentIndex{0}, late.span(), pc::EncodingKind::Base64,
+                                  *pc::DecodeDepth::make(1), true, false, encoded_types}}}));
+    EXPECT_EQ(vault.issued(), 1U);
+
+    auto repaired = repair({{late}, {}});
+    ASSERT_TRUE(repaired);
+    ASSERT_EQ(repaired->replacements().size(), 2U);
+    const auto rewritten = repaired->document().segments()[0].text();
+    const auto old_token = pc::scan_tokens(original);
+    const auto new_tokens = pc::scan_tokens(rewritten);
+    ASSERT_EQ(old_token.size(), 1U);
+    ASSERT_EQ(new_tokens.size(), 2U);
+    EXPECT_EQ(new_tokens[1].token, old_token[0].token);
+    EXPECT_EQ(rewritten.find("가상기관"), std::string::npos);
+    auto verified = pc::verify_residual(std::move(*repaired), {});
+    ASSERT_TRUE(verified);
+    auto checked = pc::check_response(pc::SensitiveText::copy_of(verified->document().segments()[0].text()), {});
+    ASSERT_TRUE(checked);
+    const auto plan = pc::plan_restore(*checked);
+    ASSERT_TRUE(plan);
+    const auto restored = pc::apply_restore(std::move(*checked), *plan, vault);
+    ASSERT_TRUE(restored);
+    EXPECT_EQ(restored->view(), history);
 }
 
 TEST(CorePipeline, InvalidResidualSpanFailsClosed) {

@@ -134,6 +134,13 @@ jobs:
         shell: bash
         run: tools/wsl-dev.sh cmake --workflow --preset linux-gcc14
 
+      - name: Require the PDF follow-up regression
+        if: github.event_name == 'release' && !github.event.release.prerelease
+        shell: bash
+        run: |
+          tools/wsl-dev.sh ctest --preset linux-gcc14 --no-tests=error --output-on-failure \
+            --tests-regex '^GatewayHttp\.ContractPdfFollowUpRetainsQuantityAndProtectsHistory$'
+
       - name: Package and verify the release image
         if: github.event_name == 'release' && !github.event.release.prerelease
         shell: bash

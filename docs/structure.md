@@ -20,7 +20,7 @@ LLM의 답이 오면 token을 원래 값으로 되돌려 직원에게 준다.
 4. 정책 검사: `check_policy` (`core/policy.hpp`). 탐지 위치를 문서와 다시 맞춰 보고, 차단 종류가 하나라도 있으면 거절한다. 통과하면 겹친 결과를 합쳐 `PolicyCheckedPrompt`를 만든다.
 5. Vault 범위 열기: `VaultService::open_scope` (`vault_client/service.hpp`). 이 요청 전용 범위(scope) `VaultScope`를 연다. 범위는 요청 하나의 token만 담는 칸이다.
 6. 보호: `protect` (`core/privacy.hpp`). 바꿀 자리마다 `VaultScope::issue`로 token을 받고 `apply_protection`으로 텍스트를 다시 써 `ProtectedPrompt`를 만든다. 원문 묶음은 이때 지워진다.
-7. 잔여 검사: 보호 후 문서를 `Detectors::detect`로 다시 탐지하고 `verify_residual` (`core/residual.hpp`)에 넘긴다. 남은 대상이 없고 인코딩 판정(`judge_encoded`)도 통과해야 `VerifiedPrompt`가 된다.
+7. 잔여 검사: 보호 후 문서를 `Detectors::detect`로 다시 탐지하고 `verify_residual` (`core/residual.hpp`)에 넘긴다. 남은 대상이 이전 답변에서 새로 탐지된 가명화 대상뿐이면 같은 요청 범위에서 한 차례 더 가명화하고 전체를 재검사한다. 남은 대상이 없고 인코딩 판정(`judge_encoded`)도 통과해야 `VerifiedPrompt`가 된다.
 8. 외부 요청 만들기: `make_provider_request` (`core/provider_boundary.hpp`). `VerifiedPrompt`만 받는 유일한 입구다. `ProviderRequest`를 만든다.
 9. provider 호출: 지금은 시험의 가짜 provider가 답을 돌려준다. 실제 호출 코드는 아직 없다.
 10. 응답 검사: 응답을 `Detectors::detect`로 탐지하고 `check_response` (`core/restore.hpp`)에 넘긴다. 차단 종류의 값이 응답에 있으면 거절한다. 통과하면 `CheckedResponse`가 된다.
