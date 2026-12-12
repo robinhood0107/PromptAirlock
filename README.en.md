@@ -14,6 +14,33 @@ Administrators configure central models, inference settings, source keys, and pr
 
 ## Deployment
 
+### Run with Docker on Linux
+
+Use Docker Engine and Compose 2.24.2 or newer on Linux amd64. The single Compose file runs LibreChat, MongoDB, and the Prompt Airlock `latest` image. [Compose YAML](https://raw.githubusercontent.com/robinhood0107/PromptAirlock/main/deploy/librechat/compose.portainer.yaml) | [Environment sample](deploy/librechat/portainer.env.example)
+
+1. For a new installation, download the two files below. For an existing stack, keep its project directory and `.env`.
+
+   ```bash
+   mkdir -p prompt-airlock
+   cd prompt-airlock
+   umask 077
+   base=https://raw.githubusercontent.com/robinhood0107/PromptAirlock/main/deploy/librechat
+   curl -fsSL "$base/compose.portainer.yaml" -o compose.yaml
+   if [ ! -e .env ]; then curl -fsSL "$base/portainer.env.example" -o .env; fi
+   chmod 600 .env
+   ```
+
+2. Enter your provider URL, model ID, and credentials in `.env`. For Vertex, replace `PROJECT_ID` and `MODEL_ID` and set `PA_VERTEX_JSON` to the single-line service account JSON enclosed in single quotes. For an API key, set the matching provider settings and use `PA_PROVIDER_API_KEY`. Set `ALLOW_REGISTRATION=true` for the first account on a new installation. [Environment settings in Korean](deploy/librechat/portainer-nas.md#2-portainer에-스택을-등록합니다)
+3. Check the configuration and start the stack.
+
+   ```bash
+   docker compose config --quiet
+   docker compose up -d
+   docker compose ps
+   ```
+
+   The default address is `http://127.0.0.1:3080`. After creating the first account, set `ALLOW_REGISTRATION=false` and run `docker compose up -d` again.
+
 ### Portainer
 
 Use Docker Standalone with Compose 2.24.2 or newer.
@@ -22,16 +49,11 @@ Use Docker Standalone with Compose 2.24.2 or newer.
 2. Enter a provider URL, model, and credentials for a new stack. The NAS guide explains the environment variables and first sign-in. [NAS setup guide in Korean](deploy/librechat/portainer-nas.md)
 3. Update the stack. Both Gateway services pull `latest` when the stack is deployed. Sign in to LibreChat after the Gateway is healthy.
 
-### Use an approved registry image
+### Configure Gateway in YAML
 
-In `deploy/librechat/.env`, set `PA_GATEWAY_MODEL_DIR` to the approved installation bundle's `share/models` directory. The default repository is `pjjpjj111/prompt-airlock`. Set `PA_GATEWAY_IMAGE_REPO` when using a different approved repository. Use the same runtime files as in step 2. In `deploy/librechat/`, run:
+Copy the [Gateway settings example](deploy/librechat/gateway.settings.example.yaml) to `gateway.settings.yaml`. Set the provider URL, model, and protocol in `x-prompt-airlock.provider`. Set protected terms and source grades in `internal_terms` and `origins`. Store provider credentials in the file referenced by `credential_file`.
 
-```bash
-docker compose -p librechat-local -f compose.yaml -f compose.image.yaml config --images
-docker compose -p librechat-local -f compose.yaml -f compose.image.yaml pull
-docker compose -p librechat-local -f compose.yaml -f compose.image.yaml up --no-build --pull never -d
-docker compose -p librechat-local -f compose.yaml -f compose.image.yaml ps
-```
+Run `node render-gateway-config.mjs` in `deploy/librechat/`, then apply the settings with the base Compose file as described in the [operator YAML guide](deploy/librechat/README.md#yaml로-게이트웨이-설정-관리). [Docker demo guide](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/docker-demo.md)
 
 ## Quick start
 
@@ -118,13 +140,11 @@ The C++23 Gateway applies source and policy checks, detects sensitive values, an
 
 | Material | Links |
 |---|---|
-| Preliminary research report | [LaTeX report PDF in Korean](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.pdf), [English summary](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.en.md) |
+| Preliminary research report | [LaTeX report PDF in Korean](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.pdf) |
 | Monthly progress report | [September progress and October plan](https://robinhood0107.github.io/prompt-airlock-webslide/2026-10/) |
-| Midterm report | [Slides](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/), [speaker notes](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/script.md), [videos and screenshots](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/media/presentation-offline.zip) |
-| Final report | [Slides](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/), [speaker notes](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/script.md), [offline ZIP](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing-offline.zip) |
-| Synthetic document demo | [Demo slide](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/#documents), [MP4](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing.mp4), [WebM](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing.webm), [Docker demo guide](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/docker-demo.md) |
-
-[Materials repository](https://github.com/robinhood0107/prompt-airlock-webslide)
+| Midterm report | [Slides](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/) |
+| Final report | [Slides](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/) |
+| Synthetic document demo | [Demo slide](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/#documents) |
 
 ## License
 
