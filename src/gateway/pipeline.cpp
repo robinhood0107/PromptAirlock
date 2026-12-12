@@ -569,11 +569,6 @@ JsonResponse Pipeline::finish(const std::expected<ProviderReply, ProviderError>&
     if (!answer) {
         return trace.fail(EntryError::ProviderFailed);
     }
-    // 기존 규격의 감사 모양은 유지하되, 파싱 실패 본문은 기록하지 않는다.
-    if (protocol_ == ProviderProtocol::ChatCompletions && audit_ != nullptr &&
-        !audit_->append("egress_answer", "info", {{"request_id", trace.id}, {"answer", reply->body}})) {
-        return trace.fail(EntryError::Unavailable);
-    }
     // 응답 검사(ADR 0017 7~9): 다시 탐지 → 차단 값·링크 속 token 이면 거절 → 같은 범위의 token 만 복원
     if (has_active_content(answer->content.view())) {
         return trace.reject(core::Rejection::of(core::ReasonCode::ResponseActiveContent));
@@ -592,7 +587,7 @@ JsonResponse Pipeline::finish(const std::expected<ProviderReply, ProviderError>&
         if (!plan) {
             return trace.reject(plan.error());
         }
-        if (protocol_ != ProviderProtocol::ChatCompletions && audit_ != nullptr) {
+        if (audit_ != nullptr) {
             nlohmann::json event = {{"request_id", trace.id}, {"answer", checked->text()},
                                     {"finish_reason", answer->finish_reason}};
             if (answer->usage) {
