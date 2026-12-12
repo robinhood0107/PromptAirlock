@@ -1,8 +1,6 @@
 name: Publication policy
 
 on:
-  pull_request_target:
-    types: [opened, edited, synchronize, reopened, ready_for_review, closed]
   workflow_run:
     workflows: [Publication request]
     types: [completed]
@@ -21,11 +19,6 @@ permissions:
   issues: read
   statuses: write
 
-# PR 마다 따로 돌고, 같은 PR 에 새 커밋이 오면 이전 검사를 취소한다. 다른 이벤트는 서로 기다리지 않는다.
-concurrency:
-  group: publication-policy-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: true
-
 jobs:
   audit:
     runs-on: ubuntu-latest
@@ -39,14 +32,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # PR 이벤트일 때만 그 PR head 의 이전 결과를 먼저 무효화한다. 다른 PR 의 status 는 건드리지 않는다.
-          if [[ "$GITHUB_EVENT_NAME" == pull_request_target ]] && [[ "$(jq -r .action "$GITHUB_EVENT_PATH")" != closed ]]; then
-            head=$(jq -r .pull_request.head.sha "$GITHUB_EVENT_PATH")
-            [[ "$head" =~ ^[0-9a-f]{40}$ ]]
-            gh api "repos/$GH_REPO/statuses/$head" --method POST \
-              -f context=publication-policy -f state=pending \
-              -f description='Publication audit required.' > /dev/null
-          fi
           ref=$(gh api "repos/$GH_REPO" --jq .default_branch)
           sha=$(gh api "repos/$GH_REPO/commits/$ref" --jq .sha)
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]

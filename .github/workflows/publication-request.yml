@@ -1,6 +1,9 @@
 name: Publication request
 
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened, ready_for_review]
   push:
   create:
   release:

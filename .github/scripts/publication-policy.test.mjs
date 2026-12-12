@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { inspectCommandEvent } from '../../.githooks/command-guard.mjs';
 import { checkFiles } from './check-publication-text.mjs';
 import { createPolicy, paginate } from './publication-policy.mjs';
-import { auditEvent, auditPull, auditPush, makeApi, runAudit } from './run-publication-policy.mjs';
+import { auditEvent, auditPull, auditPush, auditWorkflowPulls, makeApi, runAudit } from './run-publication-policy.mjs';
 
 const pattern = 'sampletool|co[- ]?authored[- ]?by\\s*:|generated\\s+by';
 const policy = createPolicy(pattern);
@@ -268,6 +268,28 @@ test('PR audit binds the required status to the exact PR head', async () => {
   assert.equal(fixture.writes.at(-1).state, 'success');
   assert.ok(fixture.writes.every((entry) => entry.path.endsWith(`/statuses/${sha}`)));
   assert.ok(fixture.writes.every((entry) => entry.context === 'publication-policy'));
+});
+
+test('workflow completion audits only open PRs matching its head', async () => {
+  const fixture = fixtureApi();
+  const options = { ...fixture, repository, pattern, writeStatuses: true };
+  assert.equal(await auditWorkflowPulls({ ...options, head: treeSha }), 0);
+  assert.deepEqual(fixture.writes, []);
+  assert.equal(await auditWorkflowPulls({ ...options, head: sha }), 1);
+  assert.deepEqual(fixture.writes.map((entry) => entry.state), ['pending', 'success']);
+});
+
+test('workflow completion never writes a status for a changed head or failed checker', async () => {
+  const fixture = fixtureApi();
+  const options = { ...fixture, repository, pattern, writeStatuses: true };
+  const api = async (path, ...args) => {
+    const item = await fixture.api(path, ...args);
+    return path.endsWith('/pulls/1') ? { ...item, head: { ...item.head, sha: treeSha } } : item;
+  };
+  assert.equal(await auditWorkflowPulls({ ...options, api, head: sha }), 0);
+  assert.deepEqual(fixture.writes, []);
+  await assert.rejects(auditWorkflowPulls({ ...options, head: sha, validationPassed: false }));
+  assert.deepEqual(fixture.writes.map((entry) => entry.state), ['pending', 'failure']);
 });
 
 test('PR audit inspects a mode-only change using the exact commit tree', async () => {
