@@ -146,7 +146,9 @@ test('Portainer 서비스는 브리지 하나를 공유하고 웹 포트만 게�
 test('Portainer 스택은 세 가지 이미지 태그를 직접 사용한다', () => {
   const images = [...portainerStack.matchAll(/^    image: (\S+)$/gm)].map(([, image]) => image);
   assert.equal(images.length, 8);
-  assert.deepEqual([...new Set(images)].sort(), ['${PA_MONGO_IMAGE:-mongo:8.0.40}', 'librechat/librechat:v0.8.9', 'pjjpjj111/prompt-airlock:latest']);
+  const gatewayImage = 'pjjpjj111/prompt-airlock:${PA_GATEWAY_VERSION:-latest}';
+  assert.deepEqual([...new Set(images)].sort(), ['${PA_MONGO_IMAGE:-mongo:8.0.40}', 'librechat/librechat:v0.8.9', gatewayImage]);
+  assert.equal(images.filter((image) => image === gatewayImage).length, 2);
   assert.equal(images.filter(image => image === '${PA_MONGO_IMAGE:-mongo:8.0.40}').length, 2);
 });
 
