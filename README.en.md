@@ -1,20 +1,35 @@
 # Prompt Airlock
 
-[한국어](README.md) | [Quick start](#quick-start) | [Deployment](#deployment) | [Reports and presentations](#reports-and-presentations)
+Prompt Airlock checks Korean workplace prompts and attachments before sending them to an external model. It replaces sensitive values with pseudonyms and restores the values issued for that request when the model replies. Organization policy can hold a request for approval or block it.
 
-Prompt Airlock checks Korean workplace prompts and documents before they go to an external language model. When a request is allowed, it replaces sensitive values with pseudonyms. It checks the reply and restores only the pseudonyms issued for that request. Organization policy can require approval or block a request.
+[한국어](README.md) | [Docker setup](#deployment) | [Reports and presentations](#reports-and-presentations)
 
-## Reports and presentations
+## Demo
 
-| Material | Links |
-|---|---|
-| Preliminary research report | [LaTeX report PDF in Korean](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.pdf), [English summary](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.en.md) |
-| Monthly progress report | [September progress and October plan](https://robinhood0107.github.io/prompt-airlock-webslide/2026-10/) |
-| Midterm report | [Slides](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/), [speaker notes](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/script.md), [videos and screenshots](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/media/presentation-offline.zip) |
-| Final report | [Slides](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/), [speaker notes](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/script.md), [offline ZIP](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing-offline.zip) |
-| Synthetic document demo | [Demo slide](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/#documents), [MP4](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing.mp4), [WebM](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing.webm), [Docker demo guide](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/docker-demo.md) |
+![LibreChat with a synthetic contract attached](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/briefing-reply.png)
 
-The preliminary report reviews two policy documents, six research papers, and two official implementation references. The [presentation archive](https://robinhood0107.github.io/prompt-airlock-webslide/) links to the diagrams, recordings, and demo inputs. [Materials repository](https://github.com/robinhood0107/prompt-airlock-webslide)
+The example asks for the contract number and delivery quantity. Users can preview a request before sending it, attach a supported document, and choose an administrator-provided model. Deployments with personal keys enabled also show each user's own model connections.
+
+Administrators configure central models, inference settings, source keys, and protection rules. The local console checks configuration and shows audit summaries. [Chat apps and account setup](docs/chat-app-guide.md)
+
+## Deployment
+
+### Portainer
+
+1. Open the Raw Compose file and paste it into the existing stack's editor. Keep the stack name, data path, and provider settings. For a new stack, use `Add stack → Web editor`. [Raw Compose file](https://raw.githubusercontent.com/robinhood0107/PromptAirlock/main/deploy/librechat/compose.portainer.yaml)
+2. Enter a provider URL, model, and credentials for a new stack. The NAS guide explains the environment variables and first sign-in. [NAS setup guide in Korean](deploy/librechat/portainer-nas.md)
+3. Update the stack. Both Gateway services pull `latest` when the stack is deployed. Sign in to LibreChat after the Gateway is healthy.
+
+### Use an approved registry image
+
+In `deploy/librechat/.env`, set `PA_GATEWAY_MODEL_DIR` to the approved installation bundle's `share/models` directory. The default repository is `pjjpjj111/prompt-airlock`. Set `PA_GATEWAY_IMAGE_REPO` when using a different approved repository. Use the same runtime files as in step 2. In `deploy/librechat/`, run:
+
+```bash
+docker compose -p librechat-local -f compose.yaml -f compose.image.yaml config --images
+docker compose -p librechat-local -f compose.yaml -f compose.image.yaml pull
+docker compose -p librechat-local -f compose.yaml -f compose.image.yaml up --no-build --pull never -d
+docker compose -p librechat-local -f compose.yaml -f compose.image.yaml ps
+```
 
 ## Quick start
 
@@ -84,35 +99,9 @@ docker compose -p librechat-local up --no-deps --force-recreate --pull never -d 
 
 Choose an administrator-provided model and send a synthetic prompt. Personal keys are optional. In a deployment with personal keys enabled, the model menu has a `Set API Key` action next to each Personal connection. [Personal keys and account management in Korean](docs/librechat-personal-accounts.md)
 
-## Deployment
+## Implementation and tests
 
-### Use an approved registry image
-
-In `deploy/librechat/.env`, set `PA_GATEWAY_MODEL_DIR` to the approved installation bundle's `share/models` directory. The default repository is `pjjpjj111/prompt-airlock`. Set `PA_GATEWAY_IMAGE_REPO` when using a different approved repository. Use the same runtime files as in step 2. In `deploy/librechat/`, run:
-
-```bash
-docker compose -p librechat-local -f compose.yaml -f compose.image.yaml config --images
-docker compose -p librechat-local -f compose.yaml -f compose.image.yaml pull
-docker compose -p librechat-local -f compose.yaml -f compose.image.yaml up --no-build --pull never -d
-docker compose -p librechat-local -f compose.yaml -f compose.image.yaml ps
-```
-
-### Before deployment
-
-1. Start on a dedicated Linux amd64 host or VM. Keep the app, Gateway, and MongoDB on loopback. Use an approved internal access path for remote users. [Access control](deploy/librechat/README.md#배포-전-접근-통제)
-2. Prompt Airlock defaults to `:latest`. Pin a release tag or digest in production and record the deployed digest for rollback. Keep LibreChat v0.8.9 and MongoDB 8.0.40 on their Compose digests. The optional LibreChat build uses pinned source, Node, uv, Alpine packages, and the npm lockfile. [Image version rules](deploy/librechat/README.md#이미지-버전-규칙)
-3. Sign in to Docker and run the commands below for each deployed image. Replace `IMAGE` with the actual local image reference. Store a separate report with each digest.
-
-   ```bash
-   docker scout quickview "local://IMAGE"
-   docker scout cves --format sarif --output image-cves.sarif "local://IMAGE"
-   ```
-
-4. Check high and critical findings, test provider permissions with synthetic data, and verify allowed and blocked requests. Close registration, protect credentials and volumes, and restore an encrypted backup to a separate volume. Check model redistribution rights before publishing an image. [Deployment checklist](deploy/librechat/README.md#배포-전-확인), [Docker Scout](https://docs.docker.com/scout/explore/analysis/), [Redistribution review](https://github.com/robinhood0107/PromptAirlock/issues/102)
-
-## What to expect
-
-The C++23 Gateway applies source and policy checks, detects sensitive values, and calls the language model only for requests that pass. A separate extractor reads supported attachments. The Rust Vault stores request-scoped mappings over local IPC. [Architecture](docs/structure.md), [Design decisions](docs/adr/README.md)
+The C++23 Gateway applies source and policy checks, detects sensitive values, and calls the language model only for requests that pass. A separate extractor reads supported attachments. The Rust Vault stores request-scoped mappings over local IPC. [Architecture](docs/structure.md)
 
 | Check | Result | Scope |
 |---|---:|---|
@@ -123,6 +112,18 @@ The C++23 Gateway applies source and policy checks, detects sensitive values, an
 
 [Restoration](https://github.com/robinhood0107/PromptAirlock/issues/322), [Outbound review](https://github.com/robinhood0107/PromptAirlock/issues/338), [Concurrency](https://github.com/robinhood0107/PromptAirlock/issues/316), [Attachments](https://github.com/robinhood0107/PromptAirlock/issues/359)
 
-Operators manage [central models and inference settings](docs/central-model-routing.md), [source keys](docs/local-console.md#출처-키-관리), [provider credentials](docs/provider-credential-operations.md), and [backups and recovery](deploy/librechat/README.md#저장-보존-백업과-복구). For adapters, see the [chat app guide](docs/chat-app-guide.md) and [approval protocol](docs/approval-integration.md). For limits, see [document input](docs/file-input.md).
+## Reports and presentations
 
-[AGPL-3.0-only](LICENSE) | [Third-party notices](THIRD_PARTY_NOTICES.md) | [Dependency versions](docs/dependencies.md)
+| Material | Links |
+|---|---|
+| Preliminary research report | [LaTeX report PDF in Korean](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.pdf), [English summary](https://robinhood0107.github.io/prompt-airlock-webslide/preliminary-report.en.md) |
+| Monthly progress report | [September progress and October plan](https://robinhood0107.github.io/prompt-airlock-webslide/2026-10/) |
+| Midterm report | [Slides](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/), [speaker notes](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/script.md), [videos and screenshots](https://robinhood0107.github.io/prompt-airlock-webslide/middle-presentation/media/presentation-offline.zip) |
+| Final report | [Slides](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/), [speaker notes](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/script.md), [offline ZIP](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing-offline.zip) |
+| Synthetic document demo | [Demo slide](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/#documents), [MP4](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing.mp4), [WebM](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/media/office-briefing.webm), [Docker demo guide](https://robinhood0107.github.io/prompt-airlock-webslide/final-presentation/docker-demo.md) |
+
+[Materials repository](https://github.com/robinhood0107/prompt-airlock-webslide)
+
+## License
+
+[AGPL-3.0-only](LICENSE) | [Third-party notices](THIRD_PARTY_NOTICES.md)

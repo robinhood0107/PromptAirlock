@@ -4,7 +4,7 @@ Linux amd64 NAS의 Portainer에서 Docker Standalone 환경을 사용합니다. 
 
 배포 이미지는 `mongo:8.0.40`, `librechat/librechat:v0.8.9`, `pjjpjj111/prompt-airlock:latest` 세 종류입니다. 스크립트와 기본 설정은 Prompt Airlock 이미지가 제공합니다. 처음 설치하거나 이전 배포에서 올릴 때는 Portainer에서 최신 Gateway 이미지를 다시 받습니다.
 
-NAS에서 정식 이미지를 고정하려면 기존 스택의 환경변수에 `PA_GATEWAY_VERSION=1.0.0`처럼 게시된 버전을 지정합니다. `gateway`와 `gateway-volumes`가 같은 버전을 사용합니다. 스택 이름과 데이터 경로를 유지한 채 `Update the stack`을 실행합니다. 복구할 때는 이 변수에 이전 정식 버전을 넣습니다. `latest`는 검증을 마친 정식 버전 중 가장 높은 버전을 따라갑니다. [이미지 버전 규칙](README.md#이미지-버전-규칙)
+스택을 배포할 때 `gateway`와 `gateway-volumes`가 `latest`를 다시 받습니다. 기존 스택은 이름과 데이터 경로를 유지한 채 `Update the stack`을 실행합니다. 이전 정식판으로 복구할 때는 Editor에서 두 서비스의 이미지 태그를 모두 같은 이전 버전으로 바꿉니다. [이미지 버전 규칙](README.md#이미지-버전-규칙)
 
 x86-64 NAS에서 AVX가 없다면 `PA_MONGO_IMAGE=mongo:4.4.30`을 지정하고 새 스택 이름과 빈 저장 위치를 사용합니다. 4.4의 첫 실행에서 기존 MongoDB 데이터가 감지되면 기동을 중단합니다. MongoDB 4.4는 지원이 끝났으므로 접근을 제한한 호환 환경에 사용합니다. [MongoDB 지원 일정](https://www.mongodb.com/legal/support-policy/legacy)
 
@@ -42,24 +42,44 @@ PA_DATA_ROOT/
 
 ## 2. Portainer에 스택을 등록합니다
 
-1. `Stacks → Add stack → Web editor`에서 [Compose 파일](compose.portainer.yaml)의 Raw 원본 전체를 붙여넣습니다. 기존 스택은 같은 이름과 저장 경로로 Editor를 갱신합니다.
-2. 새 설치에서는 제공자의 주소·모델·자격만 채우고 첫 가입을 엽니다. 앱 암호화 키와 IV, DB 암호, 세션 비밀, Gateway 출처 토큰은 첫 기동 시 생성해 볼륨에 보존합니다. [환경변수 목록](portainer.env.example)
+1. `Stacks → Add stack → Web editor`에서 아래 링크를 열고 YAML 전체를 붙여넣습니다. 기존 스택은 같은 이름과 저장 경로로 Editor를 갱신합니다. [Portainer Compose Raw 파일](https://raw.githubusercontent.com/robinhood0107/PromptAirlock/main/deploy/librechat/compose.portainer.yaml)
+2. Vertex로 새 스택을 올리는 경우 샘플의 프로젝트 ID와 모델 ID를 바꾸고 서비스 계정 JSON을 채웁니다. 기존 스택은 쓰던 환경변수를 유지합니다. 앱 암호화 키, DB 암호, 세션 비밀과 Gateway 출처 토큰은 첫 기동 때 만들고 볼륨에 저장합니다. [환경변수 샘플](portainer.env.example)
 
    ```dotenv
    PA_DATA_ROOT=
-   ALLOW_REGISTRATION=true
    PA_WEB_PORT=43280
+   PA_WEB_URL=
+   PA_FETCH_MODELS=true
+   ALLOW_REGISTRATION=true
+   PA_PROVIDER_URL=https://aiplatform.googleapis.com/v1/projects/PROJECT_ID/locations/global/publishers/google/models/MODEL_ID:generateContent
+   PA_PROVIDER_MODEL=MODEL_ID
+   PA_PROVIDER_PROTOCOL=generate_content
+   PA_PROVIDER_CREDENTIAL_MODE=bearer
+   PA_MONGO_IMAGE=
+   PA_VERTEX_JSON=
+   PA_MODEL_BACKUP_URL=
+   PA_DNS_SERVER=
    PA_WEB_BIND_IP=192.168.1.50
+   PA_WEB_BIND_IP_2=
    ```
 
    | 변수 | 입력값 |
    |---|---|
-   | `PA_WEB_PORT` | NAS에 공개하는 LibreChat 포트입니다. 생략하면 `3080`입니다. |
-   | `PA_WEB_BIND_IP` | LibreChat을 공개할 NAS 내부 IP입니다. 예시 IP는 실제 NAS IP로 바꿉니다. 비우면 NAS의 `127.0.0.1`에 공개합니다. |
-   | `PA_WEB_URL` | 기본 접속 주소를 덮어쓸 때 입력합니다. 기존 HTTPS 프록시를 쓴다면 브라우저에서 접속하는 HTTPS 주소를 넣습니다. |
-   | `PA_PROVIDER_URL`, `PA_PROVIDER_MODEL` | 제공자의 HTTPS API 전체 주소와 해당 모델 ID를 넣습니다. |
-   | `PA_PROVIDER_PROTOCOL`, `PA_PROVIDER_CREDENTIAL_MODE` | Chat Completions 호환 API는 `chat_completions`, `bearer`를 씁니다. Generate Content API는 `generate_content`와 제공자가 요구하는 `bearer` 또는 `api_key_header`를 씁니다. |
-   | `ALLOW_REGISTRATION` | 새 DB에서 첫 계정을 만드는 동안 `true`로 둡니다. |
+   | `PA_DATA_ROOT` | 비우면 Docker 관리 볼륨을 씁니다. NAS 폴더를 쓴다면 현재 스택의 절대 경로를 유지합니다. |
+   | `PA_WEB_PORT` | LibreChat 접속 포트입니다. 생략하면 `3080`입니다. 위 예시는 `43280`을 사용합니다. |
+   | `PA_WEB_URL` | 기존 HTTPS 프록시가 있으면 브라우저에 표시되는 접속 주소를 넣습니다. 비우면 첫 번째 바인딩 IP와 포트로 주소를 만듭니다. |
+   | `PA_FETCH_MODELS` | `true`면 탐지 모델을 검증된 원본에서 받습니다. 로컬 백업이나 백업 URL만 사용하려면 `false`로 둡니다. |
+   | `ALLOW_REGISTRATION` | 첫 계정을 만들 때만 `true`로 두고 가입 뒤 `false`로 되돌립니다. |
+   | `PA_PROVIDER_URL` | 제공자의 HTTPS 호출 주소 전체입니다. 위 예시의 `PROJECT_ID`와 `MODEL_ID`를 실제 값으로 교체합니다. |
+   | `PA_PROVIDER_MODEL` | URL에 넣은 것과 같은 모델 ID입니다. |
+   | `PA_PROVIDER_PROTOCOL` | Vertex의 `:generateContent`는 `generate_content`, Chat Completions 호환 URL은 `chat_completions`입니다. |
+   | `PA_PROVIDER_CREDENTIAL_MODE` | Vertex 서비스 계정은 `bearer`입니다. API 키는 제공자가 쓰는 `bearer` 또는 `api_key_header`로 맞춥니다. |
+   | `PA_MONGO_IMAGE` | 비우면 `mongo:8.0.40`입니다. AVX가 없는 NAS의 새 스택은 빈 DB 저장 위치에서 `mongo:4.4.30`을 사용합니다. |
+   | `PA_VERTEX_JSON` | 서비스 계정 JSON 파일 전체를 Portainer의 값 한 칸에 붙여 넣습니다. 다른 자격 입력은 비워 둡니다. |
+   | `PA_MODEL_BACKUP_URL` | 검증된 모델 압축 파일을 받을 HTTPS 주소입니다. 백업 URL이 없으면 비워 둡니다. |
+   | `PA_DNS_SERVER` | NAS가 접근할 수 있는 DNS 서버 IP입니다. 비우면 Docker의 기존 DNS 설정을 사용합니다. |
+   | `PA_WEB_BIND_IP` | LibreChat 포트를 열 NAS의 실제 IPv4 주소입니다. 비우면 `127.0.0.1`에 엽니다. |
+   | `PA_WEB_BIND_IP_2` | 같은 포트를 열 NAS의 두 번째 IPv4 주소입니다. 한 곳에서만 접속하면 비워 둡니다. 두 개를 지정할 때는 NAS에 설정된 개별 주소를 사용합니다. |
 
 3. 제공자 자격 입력 방식 한 가지만 선택합니다. 나머지 입력값은 비워 둡니다.
 
