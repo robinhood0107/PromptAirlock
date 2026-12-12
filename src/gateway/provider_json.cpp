@@ -12,6 +12,11 @@ namespace {
 
 using json = nlohmann::json;
 
+constexpr std::string_view pseudonym_guidance =
+    "When the answer calls for a pseudonym from the input, copy the entire pseudonym exactly, "
+    "including the opening ⟦ and closing ⟧ characters and the original case. "
+    "Do not rewrite or guess a pseudonym.";
+
 bool supports_local_cli_params(const core::RequestParams& params) {
     return !params.temperature() && !params.top_p() && params.response_format() != core::ResponseFormat::JsonObject;
 }
@@ -54,10 +59,15 @@ bool supports_local_cli_input(const core::PromptDocument& document, const core::
            });
 }
 
-std::string provider_request_body(const core::ProviderRequest& request, std::string_view model_alias) {
+std::string provider_request_body(const core::ProviderRequest& request, std::string_view model_alias,
+                                  bool has_pseudonyms) {
     const auto& params = request.params();
+    auto messages = text_messages(request.messages());
+    if (has_pseudonyms) {
+        messages.insert(messages.begin(), json{{"role", "system"}, {"content", pseudonym_guidance}});
+    }
     json body = {{"model", model_alias},
-                 {"messages", text_messages(request.messages())},
+                 {"messages", std::move(messages)},
                  {"max_tokens", params.max_output_tokens()},
                  {"n", 1},
                  {"stream", false}};
@@ -83,9 +93,10 @@ std::string provider_request_body(const core::ProviderRequest& request, std::str
 
 std::expected<std::string, ProviderRequestError> provider_request_body(const core::ProviderRequest& request,
                                                                       std::string_view model_alias,
-                                                                      ProviderProtocol protocol) {
+                                                                      ProviderProtocol protocol,
+                                                                      bool has_pseudonyms) {
     if (protocol == ProviderProtocol::ChatCompletions) {
-        return provider_request_body(request, model_alias);
+        return provider_request_body(request, model_alias, has_pseudonyms);
     }
 
     const auto& params = request.params();
@@ -145,6 +156,13 @@ std::expected<std::string, ProviderRequestError> provider_request_body(const cor
         }
     }
     if (messages.empty() || !has_user_message) return std::unexpected(ProviderRequestError::Unsupported);
+    if (has_pseudonyms) {
+        if (protocol == ProviderProtocol::GenerateContent) {
+            system.push_back({{"text", pseudonym_guidance}});
+        } else {
+            system.push_back({{"type", "text"}, {"text", pseudonym_guidance}});
+        }
+    }
 
     json body;
     if (protocol == ProviderProtocol::GenerateContent) {

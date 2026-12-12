@@ -213,9 +213,12 @@ protected:
 
     // 보낸 본문에서 첫 token 을 꺼낸다
     static std::string first_token(const std::string& sent) {
-        const auto open = sent.find(core::token_open);
-        const auto close = sent.find(core::token_close, open);
-        return sent.substr(open, close + core::token_close.size() - open);
+        const auto tokens = core::scan_tokens(sent);
+        if (tokens.empty()) {
+            ADD_FAILURE() << "보호된 요청에 가명 표지가 없습니다.";
+            return {};
+        }
+        return std::string(tokens.front().token.text());
     }
 
     std::function<std::string(const std::string&)> answer_;
@@ -248,7 +251,13 @@ TEST_F(GatewayPipeline, SendsOnlyPseudonymizedRequestBuiltByGateway) {
     // 원문은 나가지 않는다
     EXPECT_EQ(sent_.front().find("010-2345-6789"), std::string::npos);
     EXPECT_EQ(sent_.front().find("kim.demo@example.org"), std::string::npos);
-    const std::string content = sent["messages"][0]["content"];
+    ASSERT_EQ(sent["messages"].size(), 2u);
+    EXPECT_EQ(sent["messages"][0]["role"], "system");
+    const auto guidance = sent["messages"][0]["content"].get<std::string>();
+    EXPECT_NE(guidance.find(core::token_open), std::string::npos);
+    EXPECT_NE(guidance.find(core::token_close), std::string::npos);
+    EXPECT_EQ(sent["messages"][1]["role"], "user");
+    const std::string content = sent["messages"][1]["content"];
     EXPECT_NE(content.find(std::string(core::token_open)), std::string::npos);
     // 게이트웨이가 정한 값만 들어간다
     EXPECT_EQ(sent["model"], "demo-alias");
@@ -267,6 +276,23 @@ TEST_F(GatewayPipeline, SendsOnlyPseudonymizedRequestBuiltByGateway) {
     EXPECT_TRUE(answer["id"].get<std::string>().starts_with("chatcmpl-pa-"));
 }
 
+TEST_F(GatewayPipeline, EmailPseudonymWithoutDelimitersIsNeverRestored) {
+    std::string bare;
+    answer_ = [&](const std::string& sent) {
+        const auto token = first_token(sent);
+        if (token.empty()) return answer_with({});
+        bare = token.substr(core::token_open.size(), token.size() - core::token_open.size() - core::token_close.size());
+        return answer_with(bare);
+    };
+    const auto pipeline = make(detectors_);
+    const auto reply = run(pipeline, ask("연락처 role3@example.test"));
+    ASSERT_EQ(reply.status, 200u);
+    ASSERT_EQ(provider_calls_, 1);
+    EXPECT_TRUE(bare.starts_with("EMAIL_"));
+    EXPECT_EQ(json::parse(reply.body)["choices"][0]["message"]["content"], bare);
+    EXPECT_EQ(reply.body.find("role3@example.test"), std::string::npos);
+}
+
 TEST_F(GatewayPipeline, KeepsContentPartsAndStop) {
     const auto pipeline = make(detectors_);
     const std::string body =
@@ -275,6 +301,7 @@ TEST_F(GatewayPipeline, KeepsContentPartsAndStop) {
     (void)run(pipeline, body);
     ASSERT_EQ(provider_calls_, 1);
     const json sent = json::parse(sent_.front());
+    ASSERT_EQ(sent["messages"].size(), 1u);
     ASSERT_TRUE(sent["messages"][0]["content"].is_array());
     EXPECT_EQ(sent["messages"][0]["content"][1]["text"], "둘째");
     EXPECT_EQ(sent["stop"][0], "끝");
@@ -297,6 +324,9 @@ TEST_F(GatewayPipeline, GenerateContentUsesVerifiedPromptAndItsWireSchema) {
     EXPECT_EQ(sent["contents"][0]["parts"][0]["text"].get<std::string>().find("010-2345-6789"), std::string::npos);
     EXPECT_EQ(sent["generationConfig"]["candidateCount"], 1);
     EXPECT_EQ(sent["generationConfig"]["maxOutputTokens"], 512);
+    ASSERT_EQ(sent["systemInstruction"]["parts"].size(), 1u);
+    EXPECT_NE(sent["systemInstruction"]["parts"][0]["text"].get<std::string>().find(core::token_close),
+              std::string::npos);
     EXPECT_FALSE(sent.contains("model"));
 }
 
@@ -322,6 +352,8 @@ TEST_F(GatewayPipeline, MessagesUsesSystemAndExistingRoleConversion) {
     const json sent = json::parse(sent_.front());
     EXPECT_EQ(sent["model"], "demo-alias");
     EXPECT_EQ(sent["system"][0]["text"], "규칙");
+    ASSERT_EQ(sent["system"].size(), 2u);
+    EXPECT_NE(sent["system"][1]["text"].get<std::string>().find(core::token_close), std::string::npos);
     ASSERT_EQ(sent["messages"].size(), 3u);
     EXPECT_EQ(sent["messages"][1]["role"].get<std::string>(),
               std::string(gw::detail::role_name(core::MessageRole::Model)));

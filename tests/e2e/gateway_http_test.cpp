@@ -324,7 +324,7 @@ TEST_F(GatewayHttp, Scenario3ValuesLeaveAsTokensAndComeBackRestored) {
     }
     const json body = json::parse(sent.front());
     EXPECT_EQ(body["model"], "demo-alias");
-    EXPECT_NE(body["messages"][0]["content"].get<std::string>().find(std::string(core::token_open)), std::string::npos);
+    EXPECT_FALSE(core::scan_tokens(body["messages"].back()["content"].get<std::string>()).empty());
     // 기관 앱이 받은 답: 원래 값
     ASSERT_EQ(reply.status, 200u) << reply.body.dump();
     const std::string answer = reply.body["choices"][0]["message"]["content"];
@@ -503,7 +503,7 @@ TEST_F(GatewayHttp, FileBeyond128WindowsReachesProviderOnlyAfterItsTailIsProtect
     ASSERT_EQ(sent.size(), 1U);
     EXPECT_EQ(sent.front().find(phone), std::string::npos);
     const auto body = json::parse(sent.front());
-    const auto& projected = body["messages"][0]["content"][1]["text"].get_ref<const std::string&>();
+    const auto& projected = body["messages"].back()["content"][1]["text"].get_ref<const std::string&>();
     EXPECT_TRUE(projected.starts_with("[링크] the and."));
     EXPECT_TRUE(projected.ends_with("the end."));
     EXPECT_GT(projected.size(), core::max_prompt_bytes);
