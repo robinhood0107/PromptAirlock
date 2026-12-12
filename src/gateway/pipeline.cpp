@@ -449,13 +449,11 @@ std::expected<Pipeline::Outbound, JsonResponse> Pipeline::prepare(AcceptedReques
     if (!scope) {
         return std::unexpected(trace.reject(core::Rejection::from_error(scope.error())));
     }
-    const bool pseudonymized = std::ranges::any_of(checked->entities(), [](const auto& entity) {
-        return entity.action == core::Action::Tokenize;
-    });
     auto verified = protect_and_verify(std::move(*checked), *scope, stop);
     if (!verified) {
         return std::unexpected(trace.reject(verified.error()));
     }
+    const bool pseudonymized = verified->has_replacements();
     const auto provider_request = core::make_provider_request(*verified);
     if (!provider_request) {
         return std::unexpected(trace.reject(provider_request.error()));
@@ -537,12 +535,21 @@ std::expected<core::VerifiedPrompt, core::Rejection> Pipeline::protect_and_verif
     if (!protected_prompt) {
         return std::unexpected(protected_prompt.error());
     }
-    const auto residual = detectors_.detect(core::residual_scan_document(*protected_prompt), stop);
-    if (!residual) {
-        return std::unexpected(core::Rejection::from_error(residual.error()));
+    auto residual = detectors_.detect(core::residual_scan_document(*protected_prompt), stop);
+    if (!residual) return std::unexpected(core::Rejection::from_error(residual.error()));
+    const core::ResidualReport first{std::move(residual->entities), std::move(residual->encoded)};
+    auto verified = core::verify_residual(std::move(*protected_prompt), first);
+    if (verified || verified.error().code() != core::ReasonCode::ResidualFound || stop.stop_requested()) {
+        return verified;
     }
-    return core::verify_residual(std::move(*protected_prompt),
-                                 core::ResidualReport{residual->entities, residual->encoded});
+    auto repaired = core::protect_residual_ner(*protected_prompt, std::move(verified).error(), first.encoded,
+        [&scope](core::EntityType type, std::string_view text) { return scope.issue(type, text); });
+    if (!repaired) return std::unexpected(std::move(repaired).error());
+
+    auto rechecked = detectors_.detect(core::residual_scan_document(*repaired), stop);
+    if (!rechecked) return std::unexpected(core::Rejection::from_error(rechecked.error()));
+    return core::verify_residual(std::move(*repaired),
+                                 core::ResidualReport{std::move(rechecked->entities), std::move(rechecked->encoded)});
 }
 
 // provider 답 검사부터 복원한 응답까지.

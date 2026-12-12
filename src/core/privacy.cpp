@@ -4,6 +4,7 @@
 #include <map>
 #include <string>
 
+#include "prompt_airlock/core/residual.hpp"
 #include "state_access.hpp"
 
 namespace prompt_airlock::core {
@@ -59,62 +60,29 @@ constexpr std::size_t leak_window = 4;
     return {};
 }
 
-}  // namespace
+struct TextReplacement {
+    ProtectionTarget target;
+    std::string text;
+};
 
-std::vector<ProtectionTarget> protection_targets(const PolicyCheckedPrompt& prompt) {
-    std::vector<ProtectionTarget> out;
-    for (const auto& entity : prompt.entities()) {
-        if (entity.action == Action::Tokenize) {
-            out.push_back(ProtectionTarget{entity.segment, entity.span, entity.label_type});
-        }
-    }
-    return out;
-}
-
-std::expected<ProtectedPrompt, Rejection> apply_protection(PolicyCheckedPrompt prompt, std::vector<Token> tokens) {
-    const auto strategy = prompt.strategy().kind();
-    const auto& document = prompt.document();
+[[nodiscard]] ProtectedPrompt rewrite_protected(const PromptDocument& document, RequestParams params, OpenGrade grade,
+                                                std::span<const TextReplacement> changes) {
     const auto segments = document.segments();
-    auto targets = protection_targets(prompt);
-    if (strategy == PrivacyStrategyKind::UniquePseudonym) {
-        if (const auto checked = check_tokens(targets, segments, tokens); !checked) {
-            return std::unexpected(Rejection::from_error(checked.error()));
-        }
-    } else if (!tokens.empty()) {
-        return std::unexpected(Rejection::from_error(ProtectionError::CountMismatch));
-    }
-    if (strategy == PrivacyStrategyKind::NoProtection) {
-        targets.clear();
-        tokens.clear();
-    }
-
-    const auto replacement_text = [&](std::size_t i) -> std::string {
-        switch (strategy) {
-            case PrivacyStrategyKind::UniquePseudonym: return std::string(tokens[i].text());
-            case PrivacyStrategyKind::Redaction: return std::string(token_open) + "REDACTED" + std::string(token_close);
-            case PrivacyStrategyKind::TypeMask:
-                return std::string(token_open) + std::string(entity_type_name(targets[i].label_type)) +
-                       std::string(token_close);
-            case PrivacyStrategyKind::NoProtection: break;
-        }
-        return {};
-    };
-
     std::vector<Segment> rewritten;
     rewritten.reserve(segments.size());
     std::vector<Replacement> replacements;
-    replacements.reserve(targets.size());
+    replacements.reserve(changes.size());
     std::size_t next = 0;
     for (std::uint32_t s = 0; s < segments.size(); ++s) {
         const auto text = segments[s].text();
         std::string out;
         out.reserve(text.size());
         std::size_t copied = 0;
-        for (; next < targets.size() && targets[next].segment.value() == s; ++next) {
-            const auto& target = targets[next];
+        for (; next < changes.size() && changes[next].target.segment.value() == s; ++next) {
+            const auto& [target, replacement] = changes[next];
             out.append(text.substr(copied, target.span.begin().value() - copied));
             const auto begin = out.size();
-            out.append(replacement_text(next));
+            out.append(replacement);
             replacements.push_back(Replacement{
                 target.segment, *ByteSpan::make(Utf8ByteOffset{begin}, Utf8ByteOffset{out.size()}), target.label_type});
             copied = target.span.end().value();
@@ -132,7 +100,122 @@ std::expected<ProtectedPrompt, Rejection> apply_protection(PolicyCheckedPrompt p
     PromptDocument protected_document(detail::StateAccess::key<PromptDocument>(), std::move(rewritten),
                                       std::move(forms), document.kind());
     return ProtectedPrompt(detail::StateAccess::key<ProtectedPrompt>(), std::move(protected_document),
-                           prompt.params(), prompt.grade(), std::move(replacements));
+                           params, grade, std::move(replacements));
+}
+
+}  // namespace
+
+std::vector<ProtectionTarget> protection_targets(const PolicyCheckedPrompt& prompt) {
+    std::vector<ProtectionTarget> out;
+    for (const auto& entity : prompt.entities()) {
+        if (entity.action == Action::Tokenize) {
+            out.push_back(ProtectionTarget{entity.segment, entity.span, entity.label_type});
+        }
+    }
+    return out;
+}
+
+std::expected<ProtectedPrompt, Rejection> apply_protection(PolicyCheckedPrompt prompt, std::vector<Token> tokens) {
+    const auto strategy = prompt.strategy().kind();
+    const auto& document = prompt.document();
+    const auto targets = protection_targets(prompt);
+    if (strategy == PrivacyStrategyKind::UniquePseudonym) {
+        if (const auto checked = check_tokens(targets, document.segments(), tokens); !checked) {
+            return std::unexpected(Rejection::from_error(checked.error()));
+        }
+    } else if (!tokens.empty()) {
+        return std::unexpected(Rejection::from_error(ProtectionError::CountMismatch));
+    }
+
+    std::vector<TextReplacement> changes;
+    if (strategy != PrivacyStrategyKind::NoProtection) {
+        changes.reserve(targets.size());
+        for (std::size_t i = 0; i < targets.size(); ++i) {
+            const auto& target = targets[i];
+            if (strategy == PrivacyStrategyKind::UniquePseudonym) {
+                changes.push_back({target, std::string(tokens[i].text())});
+            } else {
+                const auto label = strategy == PrivacyStrategyKind::Redaction
+                    ? std::string_view("REDACTED") : entity_type_name(target.label_type);
+                changes.push_back({target, std::string(token_open) + std::string(label) + std::string(token_close)});
+            }
+        }
+    }
+    return rewrite_protected(document, prompt.params(), prompt.grade(), changes);
+}
+
+std::expected<ProtectedPrompt, Rejection> protect_residual_ner(
+    const ProtectedPrompt& prompt, Rejection rejection, std::span<const EncodedFinding> encoded,
+    const std::function<std::expected<Token, ProtectionError>(EntityType, std::string_view)>& issue) {
+    if (rejection.code() != ReasonCode::ResidualFound || !judge_encoded(encoded)) {
+        return std::unexpected(std::move(rejection));
+    }
+    const auto& document = prompt.document();
+    const auto segments = document.segments();
+    const auto existing = prompt.replacements();
+    const auto& findings = rejection.for_audit().findings;
+    if (findings.empty() || findings.size() > max_entities) {
+        return std::unexpected(std::move(rejection));
+    }
+    std::vector<EntitySpan> spans;
+    for (const auto& finding : findings) {
+        const auto* entity = std::get_if<EntityFinding>(&finding);
+        if (entity == nullptr || entity->detector != DetectorKind::Ner ||
+            default_action(entity->type) != Action::Tokenize || entity->segment.value() >= segments.size()) {
+            return std::unexpected(std::move(rejection));
+        }
+        const auto& segment = segments[entity->segment.value()];
+        const auto source = segment.source();
+        const auto* message = std::get_if<MessageSource>(&source);
+        if (message == nullptr || message->role != MessageRole::Model ||
+            std::ranges::any_of(existing, [&](const Replacement& replacement) {
+                return replacement.segment == entity->segment && replacement.span.overlaps(entity->span);
+            })) {
+            return std::unexpected(std::move(rejection));
+        }
+        const auto span = EntitySpan::make(segment.text(), entity->segment, entity->span, entity->type, entity->detector);
+        if (!span) {
+            return std::unexpected(std::move(rejection));
+        }
+        spans.push_back(*span);
+    }
+    const auto merged = merge_entities(spans);
+    if (existing.size() + merged.size() > max_entities) {
+        return std::unexpected(Rejection::of(ReasonCode::TooManyEntities));
+    }
+
+    const auto text_at = [&](SegmentIndex segment, ByteSpan span) {
+        return segments[segment.value()].text().substr(span.begin().value(), span.size());
+    };
+    std::vector<TextReplacement> changes;
+    changes.reserve(existing.size() + merged.size());
+    for (const auto& replacement : existing) {
+        changes.push_back({{replacement.segment, replacement.span, replacement.type},
+                           std::string(text_at(replacement.segment, replacement.span))});
+    }
+    std::vector<ProtectionTarget> targets;
+    std::vector<Token> tokens;
+    for (const auto& entity : merged) {
+        auto token = issue(entity.label_type, text_at(entity.segment, entity.span));
+        if (!token) {
+            return std::unexpected(Rejection::from_error(token.error()));
+        }
+        if (std::ranges::any_of(changes, [&](const TextReplacement& change) { return change.text == token->text(); })) {
+            return std::unexpected(Rejection::from_error(ProtectionError::InconsistentAssignment));
+        }
+        targets.push_back({entity.segment, entity.span, entity.label_type});
+        tokens.push_back(std::move(*token));
+    }
+    if (const auto checked = check_tokens(targets, segments, tokens); !checked) {
+        return std::unexpected(Rejection::from_error(checked.error()));
+    }
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        changes.push_back({targets[i], std::string(tokens[i].text())});
+    }
+    std::ranges::sort(changes, {}, [](const TextReplacement& change) {
+        return std::pair{change.target.segment, change.target.span};
+    });
+    return rewrite_protected(document, prompt.params(), prompt.grade(), changes);
 }
 
 }  // namespace prompt_airlock::core

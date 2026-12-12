@@ -444,8 +444,48 @@ TEST_F(GatewayHttp, ContractPdfFollowUpRetainsQuantityAndProtectsHistory) {
     const auto follow_up = post_json(request);
     EXPECT_EQ(follow_up.status, 200U) << follow_up.body.dump();
 
+    // 합성 이력의 HTML 표와 맺음말에서 가명화 뒤 기관명 오탐이 발생한 사례(#380).
+    request["messages"][1]["content"] =
+        "공단 시설관리팀의 이번 주 납품 확인 회의 자료 준비를 위해 요청하신 내용을 정리해 드립니다.\n\n"
+        "1. 계약 기본 정보\n계약 번호: R3-303\n계약서상 납품 수량: 17대\n"
+        "2. 계약서 확인 사실 및 전화 추가 확인 내용\n"
+        "<tr><td>구분</td><td>주요 내용</td></tr>\n"
+        "<tr><td>---</td><td>---</td></tr>\n공단 시설관리팀 드림";
+    const auto table_follow_up = post_json(request);
+    EXPECT_EQ(table_follow_up.status, 200U) << table_follow_up.body.dump();
+
+    // 맺음말에서 새 기관명이 탐지돼도 같은 채팅에서 첨부와 수량을 이어서 읽는다.
+    request["messages"][1]["content"] = R"(    *   **이유**: 계약 수량인 17대와 창고에 실제 들어온 수량이 일치하는지 비교 대조하여 납품 완료 여부를 정확히 파악해야 하기 때문입니다.
+*   **분할 납품 여부**
+    *   **이유**: 17대가 한 번에 입고되지 않았을 경우, 미납 수량의 추가 입고 일정과 회의 안건의 방향이 달라지기 때문입니다.
+*   **검수 서류**
+    *   **이유**: 입고된 물품의 규격과 상태를 공식적으로 확인하고 행정 처리를 완료하기 위해 필수적인 증빙 서류이기 때문입니다.
+
+---
+
+### 4. 공급업체 담당자 이메일 초안
+
+**[제목] [공단 시설관리팀] 계약 번호 R3-303 납품 진행 상황 확인 요청**
+
+안녕하십니까,
+공단 시설관리팀입니다.
+
+귀사와의 계약 번호 R3-303(계약 수량: 17대) 건과 관련하여 문의드립니다.
+
+이번 주 예정된 납품 확인 회의를 앞두고 원활한 업무 진행을 위해 현재 납품 상황을 사전 점검하고자 합니다. 아래 요청사항에 대해 확인 후 회신해 주시면 감사하겠습니다.
+
+1. **실제 입고 현황 및 분할 납품 여부**: 계약 수량 17대에 대한 현재 입고 진행 상황 및 분할 납품 진행 여부
+2. **검수 서류**: 납품 관련 검수 서류 제출 및 준비 상태
+
+아직 입고 전이거나 준비 중인 사항이 있다면 관련 일정 및 진행 계획을 공유해 주시기 바랍니다.
+
+감사합니다.
+공단 시설지원팀 드림)";
+    const auto signature_follow_up = post_json(request);
+    EXPECT_EQ(signature_follow_up.status, 200U) << signature_follow_up.body.dump();
+
     const auto sent = mock_->received();
-    ASSERT_EQ(sent.size(), 2U);
+    ASSERT_EQ(sent.size(), 4U);
     for (const auto& body : sent) {
         EXPECT_EQ(body.find(address), std::string::npos);
         EXPECT_EQ(body.find("file_data"), std::string::npos);
@@ -453,6 +493,11 @@ TEST_F(GatewayHttp, ContractPdfFollowUpRetainsQuantityAndProtectsHistory) {
     }
     EXPECT_NE(sent.back().find("12개"), std::string::npos);
     EXPECT_NE(sent.back().find("5개"), std::string::npos);
+    EXPECT_EQ(sent.back().find("드림"), std::string::npos);
+
+    request["messages"].back()["content"] = "주민번호 900101-1234567을 포함해서 정리해 주세요.";
+    EXPECT_EQ(post_json(request).status, 400U);
+    EXPECT_EQ(mock_->received().size(), sent.size());
 }
 #endif
 
