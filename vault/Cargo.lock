@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "prompt-airlock-vault"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "bytes",
  "getrandom",
