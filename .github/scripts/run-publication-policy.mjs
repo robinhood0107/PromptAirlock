@@ -129,7 +129,7 @@ function makeInspector(api, root, policy) {
 
 // PR 하나의 필수 status 를 정한다. 그 PR 의 제목·본문·브랜치와 PR 커밋들이 바꾼 파일만 본다.
 // 저장소의 다른 이슈·댓글은 이 status 에 영향을 주지 않는다.
-export async function auditPull({ api, repository, pattern, number, writeStatuses = false, validationPassed = true }) {
+export async function auditPull({ api, repository, pattern, number, expectedHead, writeStatuses = false, validationPassed = true }) {
   const root = repositoryRoot(repository);
   if (!Number.isInteger(number) || number <= 0) throw new Error('Invalid pull request number.');
   let head = null;
@@ -143,6 +143,7 @@ export async function auditPull({ api, repository, pattern, number, writeStatuse
   try {
     const original = await api(`${root}/pulls/${number}`);
     if (!shaPattern.test(original?.head?.sha ?? '')) throw new Error('Invalid pull request head.');
+    if (expectedHead !== undefined && (original.head.sha !== expectedHead || original.state !== 'open')) return null;
     head = original.head.sha;
     await status('pending');
     if (!validationPassed) throw new Error('Policy checker validation failed.');
@@ -158,7 +159,8 @@ export async function auditPull({ api, repository, pattern, number, writeStatuse
 
     // 검사 도중 head 나 PR 내용이 바뀌었다면 성공 결과를 기록하지 않는다.
     const current = await api(`${root}/pulls/${number}`);
-    if (current.head.sha !== original.head.sha || current.title !== original.title || current.body !== original.body ||
+    if (current.state !== original.state || current.head.sha !== original.head.sha ||
+        current.title !== original.title || current.body !== original.body ||
         current.head.ref !== original.head.ref || current.base.ref !== original.base.ref) {
       throw new Error('Pull request changed during the publication audit.');
     }
@@ -169,6 +171,18 @@ export async function auditPull({ api, repository, pattern, number, writeStatuse
     catch { /* status 를 쓰지 못하면 이전 pending 이 남아 병합 차단 상태를 유지한다. */ }
     throw error;
   }
+}
+
+// 권한 없는 요청 실행이 끝나면 GitHub API에서 그 SHA의 열린 PR을 찾는다. PR의 파일은 실행하지 않는다.
+export async function auditWorkflowPulls({ api, repository, head, ...options }) {
+  if (!shaPattern.test(head ?? '')) throw new Error('Invalid workflow head.');
+  const root = repositoryRoot(repository);
+  let audited = 0;
+  for (const pull of await paginate(api, `${root}/pulls?state=open&base=main`)) {
+    if (pull.head.sha !== head) continue;
+    if (await auditPull({ ...options, api, repository, number: pull.number, expectedHead: head })) ++audited;
+  }
+  return audited;
 }
 
 // 이슈·댓글 이벤트: 지금 게시된 글만 본다. 수정 전 문구(changes)는 이미 지워졌으므로 보지 않는다.
@@ -250,14 +264,13 @@ async function main() {
     pattern: process.env.PUBLICATION_DENY_PATTERN,
   };
   const validationPassed = !inActions || process.env.POLICY_TESTS_PASSED === 'true';
-  if (!validationPassed) throw new Error('Policy checker validation failed.');
-
-  if (name === 'pull_request_target') {
-    if (event.action === 'closed') return console.log('Closed pull request: nothing to audit.');
-    const result = await auditPull({ ...common, api: makeApi(process.env.GH_TOKEN), number: event.pull_request?.number,
-      writeStatuses: inActions, validationPassed });
-    return console.log(`Pull request audit passed: ${result.commits} commits, ${result.files} text files.`);
+  if (name === 'workflow_run' && event.workflow_run?.event === 'pull_request') {
+    const audited = await auditWorkflowPulls({ ...common, api: makeApi(process.env.GH_TOKEN),
+      head: event.workflow_run.head_sha, writeStatuses: inActions, validationPassed });
+    if (!validationPassed) throw new Error('Policy checker validation failed.');
+    return console.log(`Publication audit passed: ${audited} matching pull requests.`);
   }
+  if (!validationPassed) throw new Error('Policy checker validation failed.');
   if (name === 'issues' || name === 'issue_comment') {
     auditEvent({ ...common, event });
     return console.log('Issue audit passed.');
