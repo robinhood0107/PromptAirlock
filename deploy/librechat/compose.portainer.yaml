@@ -5,6 +5,7 @@ services:
     restart: unless-stopped
     ports:
       - "${PA_WEB_BIND_IP:-127.0.0.1}:${PA_WEB_PORT:-3080}:${PA_WEB_PORT:-3080}"
+      - "${PA_WEB_BIND_IP_2:-${PA_WEB_BIND_IP:-127.0.0.1}}:${PA_WEB_PORT:-3080}:${PA_WEB_PORT:-3080}"
     depends_on:
       mongodb: {condition: service_healthy}
       gateway-config: {condition: service_completed_successfully}
@@ -42,7 +43,8 @@ services:
       - "${PA_DATA_ROOT:-mongodb_data}${PA_DATA_ROOT:+/mongo}:/data/db"
 
   gateway:
-    image: pjjpjj111/prompt-airlock:${PA_GATEWAY_VERSION:-latest}
+    image: pjjpjj111/prompt-airlock:latest
+    pull_policy: always
     restart: unless-stopped
     dns: "${PA_DNS_SERVER:-}"
     cap_drop: [ALL]
@@ -77,7 +79,8 @@ services:
 
   # 앱 계정에는 지정된 저장 경로의 최상위 디렉터리만 넘깁니다.
   gateway-volumes:
-    image: pjjpjj111/prompt-airlock:${PA_GATEWAY_VERSION:-latest}
+    image: pjjpjj111/prompt-airlock:latest
+    pull_policy: always
     user: "0:0"
     read_only: true
     cap_drop: [ALL]
