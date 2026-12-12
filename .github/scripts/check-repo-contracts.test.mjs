@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { checkVersions, inspectLinks } from './check-repo-contracts.mjs';
 
-const portainerStack = readFileSync(new URL('../../deploy/librechat/compose.portainer.yaml', import.meta.url), 'utf8');
+const portainerStack = readFileSync(new URL('../../deploy/librechat/compose.portainer.yaml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 
 test('이미지 초기화는 새 키를 한 번만 만들고 기존 설치의 자격 누락은 거부한다', () => {
   const source = readFileSync(new URL('../../deploy/gateway/portainer/settings.js', import.meta.url), 'utf8');
@@ -141,15 +141,22 @@ test('Portainer 서비스는 브리지 하나를 공유하고 웹 포트만 게�
   assert.match(app, /^      gateway-config: \{condition: service_completed_successfully\}$/m);
   assert.doesNotMatch(app, /^      gateway:/m);
   assert.match(env, /^PA_WEB_PORT=3080$/m);
+  assert.ok(app.includes('${PA_WEB_BIND_IP_2:-${PA_WEB_BIND_IP:-127.0.0.1}}:${PA_WEB_PORT:-3080}:${PA_WEB_PORT:-3080}'));
+  assert.match(env, /^PA_WEB_BIND_IP_2=$/m);
+  assert.match(env, /^PA_PROVIDER_PROTOCOL=generate_content$/m);
 });
 
 test('Portainer 스택은 세 가지 이미지 태그를 직접 사용한다', () => {
   const images = [...portainerStack.matchAll(/^    image: (\S+)$/gm)].map(([, image]) => image);
   assert.equal(images.length, 8);
-  const gatewayImage = 'pjjpjj111/prompt-airlock:${PA_GATEWAY_VERSION:-latest}';
+  const gatewayImage = 'pjjpjj111/prompt-airlock:latest';
   assert.deepEqual([...new Set(images)].sort(), ['${PA_MONGO_IMAGE:-mongo:8.0.40}', 'librechat/librechat:v0.8.9', gatewayImage]);
   assert.equal(images.filter((image) => image === gatewayImage).length, 2);
   assert.equal(images.filter(image => image === '${PA_MONGO_IMAGE:-mongo:8.0.40}').length, 2);
+  for (const service of ['gateway', 'gateway-volumes']) {
+    assert.ok(portainerStack.includes(`  ${service}:\n    image: ${gatewayImage}\n    pull_policy: always\n`));
+  }
+  assert.doesNotMatch(portainerStack, /PA_GATEWAY_VERSION/);
 });
 
 test('Portainer 자격 발급, 만료와 입력 오류를 합성 자격으로 확인한다', async () => {
