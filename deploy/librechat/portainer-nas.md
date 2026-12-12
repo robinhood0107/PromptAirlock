@@ -1,6 +1,6 @@
 # NAS에서 Portainer로 LibreChat 실행
 
-Linux amd64 NAS의 Portainer에서 Docker Standalone 환경을 사용합니다. Compose 2.23.1 이상이 필요합니다. [일반 Linux 서버 설치](README.md)
+Linux amd64 NAS의 Portainer에서 Docker Standalone 환경을 사용합니다. 두 번째 접속 주소가 선택 사항인 이 파일은 Compose 2.24.2 이상에서 사용합니다. 구형 Compose로 한 주소만 열려면 `ports` 목록에서 `PA_WEB_BIND_IP_2`가 들어간 줄을 뺍니다. [일반 Linux 서버 설치](README.md)
 
 배포 이미지는 `mongo:8.0.40`, `librechat/librechat:v0.8.9`, `pjjpjj111/prompt-airlock:latest` 세 종류입니다. 스크립트와 기본 설정은 Prompt Airlock 이미지가 제공합니다. 처음 설치하거나 이전 배포에서 올릴 때는 Portainer에서 최신 Gateway 이미지를 다시 받습니다.
 

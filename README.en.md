@@ -16,6 +16,8 @@ Administrators configure central models, inference settings, source keys, and pr
 
 ### Portainer
 
+Use Docker Standalone with Compose 2.24.2 or newer.
+
 1. Open the Raw Compose file and paste it into the existing stack's editor. Keep the stack name, data path, and provider settings. For a new stack, use `Add stack → Web editor`. [Raw Compose file](https://raw.githubusercontent.com/robinhood0107/PromptAirlock/main/deploy/librechat/compose.portainer.yaml)
 2. Enter a provider URL, model, and credentials for a new stack. The NAS guide explains the environment variables and first sign-in. [NAS setup guide in Korean](deploy/librechat/portainer-nas.md)
 3. Update the stack. Both Gateway services pull `latest` when the stack is deployed. Sign in to LibreChat after the Gateway is healthy.

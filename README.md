@@ -28,6 +28,8 @@
 
 ### NAS에서 Portainer로 실행
 
+Docker Standalone과 Compose 2.24.2 이상이 필요합니다.
+
 1. 기존 스택의 Editor에서 아래 Raw 파일을 열어 YAML 전체를 붙여넣습니다. 처음 설치하면 `Add stack → Web editor`를 사용합니다. [Compose Raw 파일](https://raw.githubusercontent.com/robinhood0107/PromptAirlock/main/deploy/librechat/compose.portainer.yaml)
 2. 기존 스택은 이름과 저장 경로, 모델 자격을 유지합니다. 처음 설치하면 제공자 주소와 모델, API 키 또는 Vertex 서비스 계정 JSON을 입력합니다. [환경변수와 첫 계정 설정](deploy/librechat/portainer-nas.md)
 3. 스택을 배포합니다. Gateway가 `healthy`로 바뀌면 LibreChat에 로그인해 합성 질문을 한 건 보냅니다. 다음 배포에서도 Gateway는 Docker Hub의 `latest`를 다시 받습니다.
